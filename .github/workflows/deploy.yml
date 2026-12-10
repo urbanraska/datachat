@@ -1,0 +1,103 @@
+# CD: on every push to main, run CI, then build both Docker images, push them to Artifact Registry
+# and deploy them to Cloud Run. Authentication is keyless (Workload Identity Federation): no JSON key anywhere.
+name: Deploy to Google Cloud Run
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write   # lets the job ask Google for a short-lived token
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  PROJECT_ID: datachat-517215
+  REGION: asia-south1
+  AR_REPO: datachat
+  API_SERVICE: datachat-api
+  WEB_SERVICE: datachat-web
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: ci
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.DEPLOYER_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Let Docker push to Artifact Registry
+        run: gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+
+      # ---- backend (FastAPI) -------------------------------------------------
+      - name: Build and push API image
+        run: |
+          IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/api:${GITHUB_SHA}"
+          docker build -t "$IMAGE" backend
+          docker push "$IMAGE"
+
+      - name: Deploy API
+        run: |
+          WEB_URL="https://${WEB_SERVICE}-${{ vars.PROJECT_NUMBER }}.${REGION}.run.app"
+          gcloud run deploy "$API_SERVICE" \
+            --image "${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/api:${GITHUB_SHA}" \
+            --region "$REGION" \
+            --allow-unauthenticated \
+            --max-instances 1 \
+            --memory 512Mi \
+            --set-secrets "GEMINI_API_KEY=gemini-api-key:latest" \
+            --set-env-vars "GEMINI_MODEL=gemini-3.5-flash-lite,DATACHAT_PROVIDER=auto,DATACHAT_CORS=${WEB_URL}"
+
+      # ---- frontend (Next.js) ------------------------------------------------
+      - name: Read the API address
+        id: api
+        run: echo "url=$(gcloud run services describe "$API_SERVICE" --region "$REGION" --format='value(status.url)')" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push web image (API address is baked in)
+        run: |
+          IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/web:${GITHUB_SHA}"
+          docker build --build-arg NEXT_PUBLIC_API_URL="${{ steps.api.outputs.url }}" -t "$IMAGE" frontend
+          docker push "$IMAGE"
+
+      - name: Deploy web
+        run: |
+          gcloud run deploy "$WEB_SERVICE" \
+            --image "${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/web:${GITHUB_SHA}" \
+            --region "$REGION" \
+            --allow-unauthenticated \
+            --max-instances 2 \
+            --memory 512Mi
+
+      # Cloud Run gives every service two working addresses: the long project-number one and a short hashed one.
+      # A browser sends whichever it is on as its "origin", so the API must allow both.
+      - name: Allow the web addresses in the API (CORS)
+        run: |
+          WEB_URL="$(gcloud run services describe "$WEB_SERVICE" --region "$REGION" --format='value(status.url)')"
+          WEB_URL_ALT="https://${WEB_SERVICE}-${{ vars.PROJECT_NUMBER }}.${REGION}.run.app"
+          gcloud run services update "$API_SERVICE" --region "$REGION" \
+            --update-env-vars "^@^DATACHAT_CORS=${WEB_URL},${WEB_URL_ALT}"
+
+      - name: Check the live site
+        run: |
+          API_URL="${{ steps.api.outputs.url }}"
+          WEB_URL="$(gcloud run services describe "$WEB_SERVICE" --region "$REGION" --format='value(status.url)')"
+          echo "API: $API_URL"
+          echo "Web: $WEB_URL"
+          curl -fsS "$API_URL/api/health"; echo
+          curl -fsS -o /dev/null "$WEB_URL" && echo "web page loads"
+          # the browser-style request from the web address must be allowed by the API
+          curl -fsS -D - -o /dev/null -H "Origin: $WEB_URL" "$API_URL/api/health" | grep -i "^access-control-allow-origin: $WEB_URL" \
+            && echo "CORS ok"

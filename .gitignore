@@ -1,0 +1,49 @@
+# ---- secrets (never commit) ----
+.env
+.env.*
+*.env
+!.env.example
+!.env.local.example
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.local.example
+*.pem
+*.key
+*credentials*.json
+service-account*.json
+
+# ---- python ----
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# ---- node / next.js ----
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+npm-debug.log*
+
+# ---- app data and local databases ----
+backend/data/
+*.db
+*.sqlite
+*.sqlite3
+backend/eval/results/*.json
+
+# ---- scratch scripts ----
+backend/try_*.py
+
+# ---- editors and OS ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+*.zip

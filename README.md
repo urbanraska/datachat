@@ -1,0 +1,194 @@
+# DataChat
+
+**Chat with your SQL database.** Ask a question in plain English and get a checked, read-only SQL query, the answer, a table and a chart. Text-to-SQL with agentic retrieval, self-correction and layered safety.
+
+[![Deploy](https://github.com/urbanraska/datachat/actions/workflows/deploy.yml/badge.svg)](https://github.com/urbanraska/datachat/actions/workflows/deploy.yml)
+![Python](https://img.shields.io/badge/python-3.11-blue) ![Next.js](https://img.shields.io/badge/next.js-15-black) ![License](https://img.shields.io/badge/license-MIT-green)
+
+**Live demo:** https://datachat-web-sjnubmdj2a-el.a.run.app (runs on a free-tier container, so the first load after idle takes a few seconds)
+
+`Next.js` · `TypeScript` · `FastAPI` · `Gemini` · `sqlglot` · `SQLite` · `Docker` · `Google Cloud Run` · `GitHub Actions`
+
+## The problem
+
+Shop owners and managers have questions about their own data ("Which product category sells the most?", "Who ordered more than once this quarter?") and no way to ask them without an analyst or SQL. A language model can write the SQL, but a wrong or unsafe query is worse than none: a confident wrong number gets acted on, and a model with write access is a liability.
+
+DataChat is a chat box that answers from a real database and is built so that the model **cannot change anything** and **tells you when it isn't sure**.
+
+## The demo
+
+The app is the admin panel of a fictional coffee roaster, **Ember Lane Coffee**. Overview, Orders, Products and Customers are ordinary pages. **Ask your data** is the add-on. A business user sees plain language only: the answer, a table or chart, what was looked at, and a CSV download. All people, orders and figures are invented demo data.
+
+## How it works
+
+```mermaid
+flowchart LR
+  Q["Question"] --> R["Research<br/>tools: schema, values,<br/>shop terms, past answers"]
+  R --> G["Generate SQL<br/>(Gemini, structured output)"]
+  G --> V["Validate<br/>sqlglot AST"]
+  V -- "error" --> C["Correct once"] --> V
+  V -- "ok" --> E["Execute<br/>read-only engine"]
+  E --> A["Answer + table + chart"]
+```
+
+1. **Research (agentic RAG).** The model starts from the table names only and calls retrieval tools to find the right tables, exact stored values, the shop's own definition of a business word, and earlier answers a person marked correct. Only what it gathered goes into the SQL-writing call.
+2. **Generate.** Gemini returns structured output: SQL, a plain-English explanation, assumptions and a chart hint.
+3. **Validate.** The SQL is parsed into an AST: one statement, SELECT only, every table and column must exist in the schema the user is allowed to see.
+4. **Correct.** If validation or execution fails, the real error goes back to the model once.
+5. **Execute.** The query runs on a read-only engine with row, size and time limits.
+6. **Confidence (optional).** Several samples are compared; if they disagree, the app asks a clarifying question instead of guessing.
+
+## Safety
+
+The model is treated as untrusted. Layers, strongest first:
+
+| Layer | What it does |
+|---|---|
+| Read-only engine | SQLite opened with `mode=ro`, `query_only`, `trusted_schema=OFF`, an authorizer allow-list, no extension loading. Holds even if every other layer is wrong. |
+| AST validation | One statement, root must be SELECT, no write nodes, function allow-list, names resolve against the visible schema. |
+| Resource limits | Row cap, byte cap, VM-step and wall-clock budget, with the limit injected into the query. |
+| Write-intent guard | "Delete all customers" gets an immediate refusal without calling the model. |
+| Hidden schema | Tables and columns can be hidden; they are invisible to the model, the tools and the validator. |
+| PII masking and rate limiting | Samples are masked and truncated before reaching the model; per-IP rate limit on the API. |
+| Agent guardrails | Step cap, repeated tool calls refused, tool output capped and treated as data, and no tool can run SQL. |
+
+An attack corpus (stacked statements, `ATTACH`, `PRAGMA`, `VACUUM INTO`, `load_extension`, CTE-wrapped writes, `sqlite_master`, `randomblob` bombs and more) is tested at both the validator and the raw engine.
+
+## Evaluation
+
+45 hand-written questions (easy, medium, hard) on the 7-table demo database, scored by **execution accuracy**: the generated SQL must return the same rows as a trusted query. Model: Gemini 3.5 Flash-Lite. Each configuration adds one idea to the previous one.
+
+*Strict* needs the same columns, and the same order when the reference query sorts (ties may swap). *Lenient* compares the rows as a set and allows extra columns, because a model that returns an id next to a name has not answered wrongly. Both are shown so the loosening is visible.
+
+| Config | What it adds | Strict | Lenient |
+|---|---|---|---|
+| A | table names only | 11% | 18% |
+| B | + full schema | 76% | 84% |
+| C | + validation and one correction | 82% | 91% |
+| D | + verified-answer memory | 84% | 91% |
+| E | + business glossary | 84% | 93% |
+| F | agentic retrieval (tools) | 89% | 100% |
+
+What to take from it:
+
+- **Showing the model the real schema is the big win** (11% to 76%).
+- **Agentic retrieval scored highest** but at roughly 3x the input tokens and 2.5 to 4x the latency. The gaps between C, D and E (one or two questions) are within noise.
+- These are single runs on a small synthetic database with author-written questions, not a public benchmark. A difference of one question is about 2 points.
+- Along the way, reading failures showed the checker itself was too strict (sort ties, extra columns) and flagged infrastructure errors (API overload) as model errors. Those were fixed in the scoring, not by editing the questions.
+
+Reproduce:
+
+```bash
+cd backend
+python -m eval.run_eval --provider gemini --configs A,B,C,D,E,F --sleep 2
+python -m eval.rescore            # strict and lenient scores from the saved run, no API calls
+```
+
+## Architecture and deployment
+
+```mermaid
+flowchart LR
+  Dev["git push to main"] --> GH["GitHub Actions"]
+  GH -- "tests, typecheck, build" --> GH
+  GH -- "keyless login (OIDC)" --> GCP["Google Cloud"]
+  GH -- "docker push" --> AR["Artifact Registry"]
+  AR --> API["Cloud Run: API (FastAPI)"]
+  AR --> WEB["Cloud Run: web (Next.js)"]
+  SM["Secret Manager<br/>Gemini key"] --> API
+  WEB -- "HTTPS" --> API
+  API --> LLM["Gemini API"]
+```
+
+- Two containers, built from `backend/Dockerfile` and `frontend/Dockerfile`.
+- **CI** (`.github/workflows/ci.yml`) runs the backend tests and the frontend typecheck and build on every pull request.
+- **CD** (`.github/workflows/deploy.yml`) runs on every push to `main`: CI first, then build, push and deploy both services, then a live check of the health endpoint, the web page and CORS. A failing test blocks the deploy.
+- **No stored cloud credentials.** GitHub authenticates to Google with Workload Identity Federation (short-lived tokens, restricted to this repository). The Gemini key lives in Secret Manager and is injected at runtime.
+- One-time cloud setup is in [`infra/gcp-bootstrap.sh`](infra/gcp-bootstrap.sh).
+
+More diagrams: [`docs/architecture.md`](docs/architecture.md), [`docs/mindmap.md`](docs/mindmap.md). Design reasoning: [`SPEC.md`](SPEC.md).
+
+## Run it locally
+
+No API key is needed. Without one, an offline mock model answers the demo questions so you can see the whole flow.
+
+```bash
+# terminal 1: backend (Python 3.11)
+cd backend
+python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -m uvicorn app.main:app --reload --port 8000
+
+# terminal 2: frontend
+cd frontend
+cp .env.local.example .env.local
+npm install
+npm run dev                                            # http://localhost:3000
+```
+
+Use real Gemini by putting a key in `backend/.env` (copy `.env.example`):
+
+```
+GEMINI_API_KEY=your-key
+GEMINI_MODEL=gemini-3.5-flash-lite
+```
+
+Or with Docker:
+
+```bash
+docker build -t datachat-api ./backend
+docker build --build-arg NEXT_PUBLIC_API_URL=http://localhost:8080 -t datachat-web ./frontend
+docker run --rm -p 8080:8080 -e DATACHAT_PROVIDER=mock datachat-api
+docker run --rm -p 3000:8080 datachat-web
+```
+
+## Tests
+
+```bash
+cd backend && python -m pytest -q
+```
+
+121 tests: the attack corpus above, query timeouts and row caps, hidden-schema enforcement, the agent tools (including poisoned samples and a tool that tries to run SQL), the write-intent guard, scoring logic, end-to-end pipeline paths with the mock model, API tests with hostile uploads, and a Monte-Carlo check of the conformal coverage property.
+
+## Project layout
+
+```
+backend/
+  app/        FastAPI app, pipeline, tools (agent), validate, adapter, schema, llm, store, conformal
+  eval/       gold questions, run_eval, rescore, calibrate
+  tests/
+frontend/     Next.js app (admin panel + Ask your data)
+infra/        one-time Google Cloud setup
+.github/      CI and CD workflows
+docs/         architecture and mind map
+```
+
+## Configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `GEMINI_API_KEY` | none | Enables the real model (otherwise the offline mock) |
+| `GEMINI_MODEL` | `gemini-3.8-flash` | Model name |
+| `DATACHAT_PROVIDER` | `auto` | `gemini`, `mock` or `auto` |
+| `DATACHAT_AGENTIC` | `1` | Agentic retrieval on by default; `0` for the fixed pipeline |
+| `DATACHAT_MAX_AGENT_STEPS` | `6` | Cap on tool calls per question |
+| `DATACHAT_MAX_ROWS` | `500` | Row cap per query |
+| `DATACHAT_QUERY_TIMEOUT_S` | `5` | Wall-clock budget per query |
+| `DATACHAT_RATE_LIMIT_PER_MIN` | `30` | Per-IP limit on the question endpoints |
+| `DATACHAT_CORS` | `localhost:3000` | Allowed browser origins |
+
+## Limitations
+
+- The demo database and user sessions live on the container's local disk. When Cloud Run sleeps or redeploys, they reset (the page reconnects on its own). Runs as a single instance for that reason.
+- No authentication: sessions are anonymous. Add auth and per-user databases before real use.
+- SQLite has no per-statement timeout or cost model, so the step and time budget are approximations.
+- Hiding schema objects stops the model and engine from reading them; it is not row-level security.
+- The confidence threshold (split-conformal) guarantees recall of correct answers, not that accepted answers are correct.
+- Evaluation is small and author-written; see the notes above.
+
+## Next steps
+
+A Postgres adapter (read-only role, `statement_timeout`, plan-cost checks), larger multi-table schemas to measure where agentic retrieval pays off, and per-user authentication.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
