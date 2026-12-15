@@ -5,7 +5,7 @@
 [![Deploy](https://github.com/urbanraska/datachat/actions/workflows/deploy.yml/badge.svg)](https://github.com/urbanraska/datachat/actions/workflows/deploy.yml)
 ![Python](https://img.shields.io/badge/python-3.11-blue) ![Next.js](https://img.shields.io/badge/next.js-15-black) ![License](https://img.shields.io/badge/license-MIT-green)
 
-**Live demo:** https://datachat-web-sjnubmdj2a-el.a.run.app (runs on a free-tier container, so the first load after idle takes a few seconds)
+**Demo:** a hosted copy is available on request (it uses a paid model key, so it is not left open to the public). You can run the whole app locally with no key at all: see [Run it locally](#run-it-locally). A short screen recording and screenshots are in [`docs/`](docs/).
 
 `Next.js` · `TypeScript` · `FastAPI` · `Gemini` · `sqlglot` · `SQLite` · `Docker` · `Google Cloud Run` · `GitHub Actions`
 
@@ -101,7 +101,7 @@ flowchart LR
 
 - Two containers, built from `backend/Dockerfile` and `frontend/Dockerfile`.
 - **CI** (`.github/workflows/ci.yml`) runs the backend tests and the frontend typecheck and build on every pull request.
-- **CD** (`.github/workflows/deploy.yml`) runs on every push to `main`: CI first, then build, push and deploy both services, then a live check of the health endpoint, the web page and CORS. A failing test blocks the deploy.
+- **CD** (`.github/workflows/deploy.yml`) runs on every push to `main`: CI first, then build, push and deploy both services, then a smoke check of the health endpoint, the web page and CORS. A failing test blocks the deploy.
 - **No stored cloud credentials.** GitHub authenticates to Google with Workload Identity Federation (short-lived tokens, restricted to this repository). The Gemini key lives in Secret Manager and is injected at runtime.
 - One-time cloud setup is in [`infra/gcp-bootstrap.sh`](infra/gcp-bootstrap.sh).
 
