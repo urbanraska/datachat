@@ -1,0 +1,48 @@
+{
+ "embedder": "hash",
+ "k": 4,
+ "rows": [
+  {
+   "schema": "13 tables",
+   "asked": "plain wording",
+   "mode": "keyword",
+   "recall": 0.8,
+   "all_found": 0.68
+  },
+  {
+   "schema": "13 tables",
+   "asked": "plain wording",
+   "mode": "vector",
+   "recall": 0.757,
+   "all_found": 0.56
+  },
+  {
+   "schema": "13 tables",
+   "asked": "plain wording",
+   "mode": "hybrid",
+   "recall": 0.81,
+   "all_found": 0.64
+  },
+  {
+   "schema": "13 tables",
+   "asked": "owner's own words",
+   "mode": "keyword",
+   "recall": 0.573,
+   "all_found": 0.48
+  },
+  {
+   "schema": "13 tables",
+   "asked": "owner's own words",
+   "mode": "vector",
+   "recall": 0.823,
+   "all_found": 0.64
+  },
+  {
+   "schema": "13 tables",
+   "asked": "owner's own words",
+   "mode": "hybrid",
+   "recall": 0.843,
+   "all_found": 0.68
+  }
+ ]
+}

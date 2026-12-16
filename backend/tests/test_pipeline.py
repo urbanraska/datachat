@@ -82,7 +82,9 @@ def test_run_sql_edited_path_uses_same_guards(pipeline, ctx):
 def test_hidden_column_never_reaches_prompt_or_results(pipeline, ctx):
     ctx.schema.apply_hidden(set(), {("products", "stock")})
     from app.schema import render
-    assert "stock" not in render(ctx.schema)
+    text = render(ctx.schema)
+    assert "stock INTEGER" not in text                                   # not offered as a usable column
+    assert "PRIVATE (exists, but never available to you): stock" in text  # only its NAME is shown, flagged private (never values)
     ev = list(pipeline.run_sql(ctx, "q", "SELECT stock FROM products"))[-1]
     assert ev["status"] == "error"
 

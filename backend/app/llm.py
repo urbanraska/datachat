@@ -15,7 +15,7 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel, Field
 
 from . import config
-from .prompts import AGENT_SYSTEM_PROMPT, SYSTEM_PROMPT, build_agent_prompt, build_user_prompt
+from .prompts import AGENT_SYSTEM_PROMPT, SYSTEM_PROMPT, agent_system_prompt, build_agent_prompt, build_user_prompt, system_prompt
 from .schema import tokens
 from .tools import TOOL_SPECS
 
@@ -51,6 +51,7 @@ class GenRequest:
     feedback: tuple[str, str] | None = None   # (previous sql, error message) for the single correction round
     n: int = 1
     temperature: float = 0.0
+    dialect: str = "sqlite"
 
 
 @dataclass
@@ -126,7 +127,7 @@ class GeminiProvider:
     def generate(self, req: GenRequest) -> GenResponse:
         from google.genai import types
         cfg = types.GenerateContentConfig(
-            system_instruction=SYSTEM_PROMPT,
+            system_instruction=system_prompt(req.dialect),
             response_mime_type="application/json",
             response_schema=SQLAnswer,
             temperature=req.temperature,
@@ -160,7 +161,7 @@ class GeminiProvider:
                 role="model", parts=[types.Part(function_call=types.FunctionCall(name=t.call.name, args=t.call.args))]))
             contents.append(types.Content(role="user", parts=[types.Part.from_function_response(name=t.call.name, response={"result": t.result})]))
         cfg = types.GenerateContentConfig(
-            system_instruction=AGENT_SYSTEM_PROMPT, temperature=0.0,
+            system_instruction=agent_system_prompt(req.dialect), temperature=0.0,
             tools=[types.Tool(function_declarations=decls)],
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True))
         resp = self._call(contents, cfg)
@@ -201,12 +202,21 @@ class MockProvider:
 
     def __init__(self, golden_path: Path | None = None):
         self.golden: dict[str, dict] = {}
+        self.golden_pg: dict[str, dict] = {}        # Postgres coffee-shop gold set (eval/golden_coffee.jsonl)
         path = golden_path or (config.BASE_DIR / "eval" / "golden.jsonl")
         if Path(path).exists():
             for line in Path(path).read_text().splitlines():
                 if line.strip():
                     row = json.loads(line)
                     self.golden[_norm(row["question"])] = row
+        pg_path = config.BASE_DIR / "eval" / "golden_coffee.jsonl"
+        if golden_path is None and pg_path.exists():
+            for line in pg_path.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    row = json.loads(line)
+                    self.golden_pg[_norm(row["question"])] = row
+                    if row.get("owner_words"):
+                        self.golden_pg[_norm(row["owner_words"])] = row
 
     def _answer(self, sql: str, expl: str, tables: list[str], assumptions: list[str], chart=None) -> SQLAnswer:
         return SQLAnswer(sql=sql, explanation=expl, tables_used=tables, assumptions=assumptions, chart=chart, clarification=None)
@@ -252,7 +262,7 @@ class MockProvider:
         q = _norm(req.question)
         ti, to = 400 + len(req.schema_text) // 4, 60
         # 1) scripted: deliberately wrong first attempt -> correction round recovers
-        if q == "what is the average order value":
+        if req.dialect == "sqlite" and q == "what is the average order value":
             if req.feedback is None:
                 a = self._answer("SELECT AVG(total_amount) AS avg_order_value FROM orders",
                                  "Averages the order amount.", ["orders"], [])
@@ -261,20 +271,20 @@ class MockProvider:
                                  "Averages the `total` of every order.", ["orders"], ["All order statuses included"])
             return GenResponse([a] * req.n, ti, to)
         # 2) scripted: ambiguous term -> candidates disagree when sampled
-        if "active customer" in q and q not in self.golden:
+        if req.dialect == "sqlite" and "active customer" in q and q not in self.golden:
             variants = self.ACTIVE_VARIANTS
             if req.n == 1 and req.temperature == 0:
                 v = variants[0]
                 return GenResponse([self._answer(v[0], v[1], v[2], v[3])], ti, to)
             return GenResponse([self._answer(*variants[(i + 1) % 3]) for i in range(req.n)], ti, to)
         # 3) scripted follow-up using conversation context
-        if req.context and "subscribers and wholesale" in q and "segment" in req.context[-1][1].lower():
+        if req.dialect == "sqlite" and req.context and "subscribers and wholesale" in q and "segment" in req.context[-1][1].lower():
             sql = "SELECT segment, COUNT(*) AS customers FROM customers WHERE segment IN ('subscriber','wholesale') GROUP BY segment ORDER BY customers DESC"
             a = self._answer(sql, "Same breakdown as before, restricted to subscribers and wholesale accounts.", ["customers"],
                              ["Only the subscriber and wholesale segments"], ChartSpec(type="bar", x="segment", y="customers"))
             return GenResponse([a] * req.n, ti, to)
-        # 4) anything in the gold set
-        row = self.golden.get(q)
+        # 4) anything in the gold set for this dialect
+        row = (self.golden_pg if req.dialect == "postgres" else self.golden).get(q)
         if row:
             chart = ChartSpec(**row["chart"]) if row.get("chart") else None
             a = self._answer(row["sql"], row.get("explanation") or "Answers the question with the reference query (mock provider).",

@@ -14,9 +14,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import config, seed
+from . import coffee_pg, config, obs, seed
 from .llm import get_provider
 from .pipeline import Pipeline, PipelineConfig, SessionCtx
+from .masking import get_masker
 from .schema import SchemaInfo, introspect
 from .store import Store
 
@@ -39,12 +40,31 @@ store = Store()
 provider = get_provider()
 pipeline = Pipeline(provider)
 _schema_cache: dict[str, SchemaInfo] = {}
+_vector_indexes: dict[str, object] = {}
 
 
 # ---------------------------------------------------------------------------------------------
 # startup + rate limiting
 # ---------------------------------------------------------------------------------------------
 _hits: dict[str, deque] = defaultdict(deque)
+
+
+@app.middleware("http")
+async def request_log(request: Request, call_next):
+    """Gives every request an id and writes one structured log line. Never logs bodies, questions or SQL."""
+    rid = request.headers.get("x-request-id") or obs.new_request_id()
+    obs.request_id.set(rid)
+    t0 = time.perf_counter()
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        response.headers["x-request-id"] = rid
+        return response
+    finally:
+        if request.url.path.startswith("/api/") and request.url.path != "/api/health":
+            obs.log("http_request", "INFO" if status < 500 else "ERROR", method=request.method, path=request.url.path,
+                    status=status, ms=round((time.perf_counter() - t0) * 1000))
 
 
 @app.middleware("http")
@@ -64,17 +84,48 @@ async def rate_limit(request: Request, call_next):
 # ---------------------------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------------------------
+def _pg_index(session_id: str, schema: SchemaInfo):
+    """The schema-search index for a Postgres session, or None in keyword mode. Failure falls back to keyword search."""
+    if config.SEARCH_MODE == "keyword":
+        return None
+    if session_id in _vector_indexes:
+        return _vector_indexes[session_id]
+    from .vecsearch import PgVectorIndex
+    try:
+        idx = PgVectorIndex()
+        idx.ensure()
+        idx.index_schema(session_id, schema)
+    except Exception as e:
+        obs.log("vector_index_unavailable", "WARNING", error_type=type(e).__name__)
+        idx = None
+    _vector_indexes[session_id] = idx
+    return idx
+
+
 def get_ctx(session_id: str) -> SessionCtx:
     s = store.get_session(session_id)
-    if not s or not Path(s["db_path"]).exists():
+    is_pg = bool(s) and s["kind"] == "pg"
+    if not s or (not is_pg and not Path(s["db_path"]).exists()):
         raise HTTPException(404, "Unknown or expired session. Reconnect a database.")
     schema = _schema_cache.get(session_id)
     if schema is None:
-        schema = introspect(Path(s["db_path"]), sample_values=bool(s["sample_values"]))
+        if is_pg:
+            from .pg import introspect_pg
+            try:
+                schema = introspect_pg(s["db_path"], sample_values=bool(s["sample_values"]), masker=get_masker(),
+                                       pii_columns=coffee_pg.PII_COLUMNS)
+            except Exception as e:
+                obs.log("postgres_unreachable", "ERROR", error_type=type(e).__name__)
+                raise HTTPException(503, "The Postgres database is not reachable. Is `docker compose up` running?") from None
+        else:
+            schema = introspect(Path(s["db_path"]), sample_values=bool(s["sample_values"]))
         _schema_cache[session_id] = schema
     tables, cols = store.get_hidden(session_id)
     schema.apply_hidden(tables, cols)
-    return SessionCtx(session_id, s["kind"], Path(s["db_path"]), schema, store)
+    ctx = SessionCtx(session_id, s["kind"], Path(s["db_path"]), schema, store)
+    if is_pg:
+        ctx.index = _pg_index(session_id, schema)
+    return ctx
 
 
 def sse(events: Iterator[dict]) -> Iterator[str]:
@@ -106,6 +157,18 @@ def connect_demo(req: DemoReq | None = None):
     sid = store.create_session("demo", config.DEMO_DB, "Ember Lane Coffee (demo data)", req.sample_values)
     store.set_glossary(sid, seed.DEMO_GLOSSARY)
     return schema_payload(sid, get_ctx(sid))
+
+
+@app.post("/api/connect/coffee")
+def connect_coffee(req: DemoReq | None = None):
+    """Connect the Postgres coffee-shop database (docker compose up, then python -m app.coffee_pg seed)."""
+    req = req or DemoReq()
+    sid = store.create_session("pg", "pg:coffee", "Ember Lane Coffee (Postgres)", req.sample_values)  # type: ignore[arg-type]
+    store.set_glossary(sid, coffee_pg.COFFEE_GLOSSARY)
+    try:
+        return schema_payload(sid, get_ctx(sid))
+    except HTTPException:
+        raise
 
 
 @app.post("/api/connect/upload")

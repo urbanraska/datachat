@@ -46,5 +46,27 @@ TOP_K_TABLES = 6
 SAMPLE_VALUE_MAX_LEN = 40
 ENUM_MAX_DISTINCT = 12      # show full value list for low-cardinality text columns
 
+# --- Postgres (the "coffee shop" target database, phase 1) -------------------------------------
+# Connection strings are read from the environment, never stored in the app database or in sessions.
+# The defaults match docker-compose.yml and are DEV-ONLY passwords.
+PG_COFFEE_DSN = os.getenv("DATACHAT_PG_COFFEE_DSN", "postgresql://datachat_ro:datachat_ro_dev@localhost:5433/coffee")
+PG_COFFEE_OWNER_DSN = os.getenv("DATACHAT_PG_COFFEE_OWNER_DSN", "postgresql://datachat_owner:datachat_owner_dev@localhost:5433/coffee")  # seeding only
+PG_APP_DSN = os.getenv("DATACHAT_PG_APP_DSN", "postgresql://datachat_app:datachat_app_dev@localhost:5433/datachat_app")
+PG_STATEMENT_TIMEOUT_MS = int(os.getenv("DATACHAT_PG_STATEMENT_TIMEOUT_MS", "5000"))
+PG_CONNECT_TIMEOUT_S = int(os.getenv("DATACHAT_PG_CONNECT_TIMEOUT_S", "5"))
+
+# --- Schema search: keyword (default) | vector | hybrid ----------------------------------------------
+SEARCH_MODE = os.getenv("DATACHAT_SEARCH_MODE", "keyword")
+EMBEDDER = os.getenv("DATACHAT_EMBEDDER", "hash")              # hash (offline, lexical) | gemini
+EMBED_MODEL = os.getenv("DATACHAT_EMBED_MODEL", "gemini-embedding-001")
+EMBED_DIM = int(os.getenv("DATACHAT_EMBED_DIM", "256"))        # 256 for hash; use 768 for gemini
+
+# --- Masking of sample values before they can reach a prompt ----------------------------------------
+MASKER = os.getenv("DATACHAT_MASKER", "regex")                 # regex | sdp (Google Sensitive Data Protection)
+GCP_PROJECT = os.getenv("GOOGLE_CLOUD_PROJECT", os.getenv("DATACHAT_GCP_PROJECT", ""))
+
+# --- Logging -----------------------------------------------------------------------------------------
+LOG_FORMAT = os.getenv("DATACHAT_LOG_FORMAT", "json")          # json | off
+
 CORS_ORIGINS = os.getenv("DATACHAT_CORS", "http://localhost:3000,http://127.0.0.1:3000").split(",")
 CONFORMAL_FILE = DATA_DIR / "conformal.json"

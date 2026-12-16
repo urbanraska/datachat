@@ -18,7 +18,7 @@ import json
 from typing import Any
 
 from . import config
-from .schema import Table, render, tokens
+from .schema import Table, expand_with_links, fuse, keyword_ranking, render, tokens
 
 MAX_TOOL_CHARS = 1500
 MAX_TABLES_PER_SEARCH = 4
@@ -105,29 +105,13 @@ class ToolBox:
         glossary = self.ctx.store.get_glossary(self.ctx.session_id)
         base = set(tokens(query))
         defs = " ".join(f"{k} {v}" for k, v in glossary.items() if tokens(k) and set(tokens(k)) <= base)
-        q = set(tokens(query + " " + defs))      # a defined shop term also searches by its definition
-        scores: dict[str, float] = {}
-        for t in self.schema.visible_tables():
-            s = 3.0 * len(q & set(tokens(t.name.replace("_", " "))))
-            for c in t.visible_columns():
-                s += 1.0 * len(q & set(tokens(c.name.replace("_", " "))))
-                for v in c.samples:
-                    s += 1.5 * len(q & set(tokens(v)))
-            if s:
-                scores[t.name] = s
-        ranked = [n for n, _ in sorted(scores.items(), key=lambda kv: -kv[1])][:MAX_TABLES_PER_SEARCH]
+        text = query + " " + defs                            # a defined shop term also searches by its definition
+        keyword = keyword_ranking(text, self.schema)
+        vector = self.ctx.vector_rank(text)                  # [] unless a vector index exists and the mode asks for it
+        ranked = fuse(keyword, vector, config.SEARCH_MODE, MAX_TABLES_PER_SEARCH)
         if not ranked:
             return "No table matched. Try list_tables.", "no match"
-        by_key = {t.name.lower(): t for t in self.schema.visible_tables()}
-        chosen = {n.lower() for n in ranked}
-        for n in list(chosen):                               # tables referenced by foreign keys
-            for f in by_key[n].fks:
-                if f.ref_table.lower() in by_key:
-                    chosen.add(f.ref_table.lower())
-        for t in by_key.values():                            # junction tables linking two chosen tables
-            if t.name.lower() not in chosen and len({f.ref_table.lower() for f in t.fks} & chosen) >= 2:
-                chosen.add(t.name.lower())
-        names = [by_key[n].name for n in by_key if n in chosen]
+        names = expand_with_links(ranked, self.schema)
         for n in names:
             self._remember(n)
         return render(self.schema, names, "full", values_for=set()), "found " + ", ".join(names) + (" (using the shop's definitions)" if defs else "")

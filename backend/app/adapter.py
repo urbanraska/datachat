@@ -37,6 +37,24 @@ DENIED_FUNCTIONS = {"load_extension", "readfile", "writefile", "edit", "fts3_tok
                     "zeroblob", "sqlite_compileoption_used", "sqlite_compileoption_get", "sqlite_source_id",
                     "sqlite_version", "sqlite_log", "sqlite_offset"}
 
+# Postgres: there is no engine hook for functions (unlike SQLite's authorizer), so this allow-list is enforced by
+# validate.py. Everything not named here is rejected, including pg_sleep, set_config, pg_read_file, dblink, nextval,
+# lo_import and friends. The database role and the statement timeout back this up (see app/pg.py).
+PG_ALLOWED_FUNCTIONS = {
+    "count", "sum", "avg", "min", "max", "bool_and", "bool_or", "string_agg", "array_agg", "stddev", "variance",
+    "abs", "coalesce", "nullif", "greatest", "least", "round", "length", "lower", "upper", "substr", "substring",
+    "trim", "ltrim", "rtrim", "replace", "concat", "concat_ws", "left", "right", "split_part", "initcap", "position",
+    "ceil", "ceiling", "floor", "sqrt", "power", "ln", "log", "exp", "mod", "sign", "trunc",
+    "date_trunc", "date_part", "extract", "to_char", "age", "make_date", "date",
+    "row_number", "rank", "dense_rank", "percent_rank", "cume_dist", "ntile", "lag", "lead",
+    "first_value", "last_value", "nth_value", "percentile_cont", "percentile_disc",
+}
+
+
+def allowed_functions(dialect: str) -> set[str]:
+    return PG_ALLOWED_FUNCTIONS if dialect == "postgres" else ALLOWED_FUNCTIONS
+
+
 _ALLOWED_ACTIONS = {
     sqlite3.SQLITE_SELECT,
     sqlite3.SQLITE_RECURSIVE,

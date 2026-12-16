@@ -72,7 +72,7 @@ An attack corpus (stacked statements, `ATTACH`, `PRAGMA`, `VACUUM INTO`, `load_e
 What to take from it:
 
 - **Showing the model the real schema is the big win** (11% to 76%).
-- **Agentic retrieval scored highest** but at roughly 3x the input tokens and 2.5 to 4x the latency. The gaps between C, D and E (one or two questions) are within noise.
+- **Agentic retrieval scored highest** but at roughly 3x the input tokens and several times the latency (median about 6 s against about 1 s for the plain approach, including rate-limit waits). The gaps between C, D and E (one or two questions) are within noise.
 - These are single runs on a small synthetic database with author-written questions, not a public benchmark. A difference of one question is about 2 points.
 - Along the way, reading failures showed the checker itself was too strict (sort ties, extra columns) and flagged infrastructure errors (API overload) as model errors. Those were fixed in the scoring, not by editing the questions.
 
@@ -147,7 +147,7 @@ docker run --rm -p 3000:8080 datachat-web
 cd backend && python -m pytest -q
 ```
 
-121 tests: the attack corpus above, query timeouts and row caps, hidden-schema enforcement, the agent tools (including poisoned samples and a tool that tries to run SQL), the write-intent guard, scoring logic, end-to-end pipeline paths with the mock model, API tests with hostile uploads, and a Monte-Carlo check of the conformal coverage property.
+137 offline tests plus 41 that need the Postgres lab database (`DATACHAT_PG_TEST=1`): the attack corpus above, query timeouts and row caps, hidden-schema enforcement, the agent tools (including poisoned samples and a tool that tries to run SQL), the write-intent guard, scoring logic, end-to-end pipeline paths with the mock model, API tests with hostile uploads, and a Monte-Carlo check of the conformal coverage property.
 
 ## Project layout
 
@@ -180,14 +180,27 @@ docs/         architecture and mind map
 
 - The demo database and user sessions live on the container's local disk. When Cloud Run sleeps or redeploys, they reset (the page reconnects on its own). Runs as a single instance for that reason.
 - No authentication: sessions are anonymous. Add auth and per-user databases before real use.
-- SQLite has no per-statement timeout or cost model, so the step and time budget are approximations.
+- SQLite has no per-statement timeout or cost model, so the step and time budget are approximations. The Postgres mode has a real 5 second timeout.
 - Hiding schema objects stops the model and engine from reading them; it is not row-level security.
 - The confidence threshold (split-conformal) guarantees recall of correct answers, not that accepted answers are correct.
 - Evaluation is small and author-written; see the notes above.
 
+## Postgres coffee shop (Phase 1)
+
+A second, optional mode that runs the same pipeline against a real Postgres database. It is a local lab: you start it with Docker, and nothing here is deployed to the cloud.
+
+- **Data:** 13 tables for the same shop (online bean orders, roast batches, subscriptions, café till sales, suppliers). 25 gold questions in `backend/eval/golden_coffee.jsonl`, including a double-counting trap (a naive join reports $178,445 revenue; the correct figure is $64,716).
+- **Safety on Postgres has no SQLite-style authorizer, so it is rebuilt in layers:** a SELECT-only role with column-level grants (`suppliers.bank_iban` is refused by the database itself), a read-only transaction, a 5 second statement timeout, a row and byte cap through a server-side cursor, and a validator with a Postgres function allow-list.
+- **Schema search:** `DATACHAT_SEARCH_MODE=keyword|vector|hybrid`. Vectors live in pgvector (a separate `datachat_app` database); hybrid merges both rankings by reciprocal rank fusion. `python -m eval.schema_retrieval` compares the modes. The offline embedder matches word pieces, not meaning, so real gains need `DATACHAT_EMBEDDER=gemini` (not verified here).
+- **Masking:** personal columns are declared by name and never sampled; other sample values pass a masker before reaching a prompt. The regex masker is tested. The Google Sensitive Data Protection masker is written and unit-tested with a fake client only; it has not been run against the live service.
+- **Logs:** one JSON line per stage and request, with a request id. Question text, SQL and values are never logged, only a short hash. `docs/monitoring.md` lists the metrics and alerts to create; those have not been created or tested on Google Cloud.
+- **Not built yet:** sign-in, Terraform, Google ADK, document upload with LangChain, moving the app store to Postgres, a connection pool, and masking of result rows shown to the owner.
+
+Hands-on guide for Windows with Docker Desktop: [`docs/LAB.md`](docs/LAB.md). Design reasons: [`docs/adr/0001-postgres-phase-1.md`](docs/adr/0001-postgres-phase-1.md).
+
 ## Next steps
 
-A Postgres adapter (read-only role, `statement_timeout`, plan-cost checks), larger multi-table schemas to measure where agentic retrieval pays off, and per-user authentication.
+Phase 2: sign-in and row-level security, document upload (LangChain loaders only), a reviewer agent (Google ADK), infrastructure as code, and cloud dashboards. Larger multi-table schemas to measure where agentic retrieval pays off.
 
 ## License
 

@@ -20,6 +20,13 @@ export const connectDemo = (sample_values = true) =>
     body: JSON.stringify({ sample_values }),
   }).then((r) => json<SchemaPayload>(r));
 
+export const connectCoffee = (sample_values = true) =>
+  fetch(`${API}/api/connect/coffee`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sample_values }),
+  }).then((r) => json<SchemaPayload>(r));
+
 export const uploadDb = (file: File, sampleValues = true) => {
   const fd = new FormData();
   fd.append("file", file);

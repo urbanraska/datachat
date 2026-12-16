@@ -40,7 +40,7 @@ export type Result = {
   agent?: { steps: number; tools: string[]; tables: string[]; terms: string[]; fallback: boolean } | null;
 };
 
-export type Column = { name: string; type: string; pk: boolean; hidden: boolean };
+export type Column = { name: string; type: string; pk: boolean; hidden: boolean; pii?: boolean };
 export type TableInfo = {
   name: string;
   kind: string;

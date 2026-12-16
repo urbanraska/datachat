@@ -73,7 +73,10 @@ export default function Home() {
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    connect(() => api.connectDemo(true), "overview");
+    // Open http://localhost:3000/?db=coffee to use the Postgres coffee-shop database (docs/LAB.md). Default: SQLite demo.
+    const wantsCoffee = new URLSearchParams(window.location.search).get("db") === "coffee";
+    // The Overview, Orders, Products and Customers pages are written for the SQLite demo shop, so the coffee database opens on "Ask your data".
+    connect(() => (wantsCoffee ? api.connectCoffee(true) : api.connectDemo(true)), wantsCoffee ? "ask" : "overview");
   }, [connect]);
 
   useEffect(() => {

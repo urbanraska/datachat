@@ -1,0 +1,27 @@
+# Postgres 16 with pgvector, for the DataChat coffee-shop database (Phase 1).
+#   docker compose up -d        start it (first start runs infra/postgres/init/*.sql)
+#   docker compose down         stop it, keep the data
+#   docker compose down -v      stop it AND delete the data (start fresh)
+#
+# The passwords below are for your own laptop only. Never reuse them anywhere real.
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: datachat-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres_dev
+      POSTGRES_DB: coffee
+    ports:
+      - "5433:5432"          # 5433 on your machine, so it never clashes with a Postgres you already run
+    volumes:
+      - datachat_pg:/var/lib/postgresql/data
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d coffee"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  datachat_pg:

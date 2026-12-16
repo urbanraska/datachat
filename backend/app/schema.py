@@ -40,6 +40,7 @@ class Column:
     samples: list[str] = field(default_factory=list)
     enum_values: bool = False   # True when `samples` is the full set of distinct values
     hidden: bool = False
+    pii: bool = False           # personal data: no sample values are ever read for it
 
 
 @dataclass
@@ -65,6 +66,9 @@ class Table:
 @dataclass
 class SchemaInfo:
     tables: dict[str, Table]       # key = lowercase table name
+    # Things the DATABASE itself refuses (Postgres privileges). The owner's eye toggles can never un-hide these.
+    locked_tables: set = field(default_factory=set)
+    locked_columns: set = field(default_factory=set)
 
     def visible_tables(self) -> list[Table]:
         return [t for t in self.tables.values() if not t.hidden]
@@ -80,8 +84,8 @@ class SchemaInfo:
         return {(t.name, c.name) for t in self.tables.values() for c in t.columns if c.hidden}
 
     def apply_hidden(self, tables: set[str], columns: set[tuple[str, str]]) -> None:
-        lt = {t.lower() for t in tables}
-        lc = {(t.lower(), c.lower()) for t, c in columns}
+        lt = {t.lower() for t in tables} | {t.lower() for t in self.locked_tables}
+        lc = {(t.lower(), c.lower()) for t, c in columns} | {(t.lower(), c.lower()) for t, c in self.locked_columns}
         for t in self.tables.values():
             t.hidden = t.name.lower() in lt
             for c in t.columns:
@@ -95,7 +99,7 @@ class SchemaInfo:
         return [
             {"name": t.name, "kind": t.kind, "rows": t.row_count, "hidden": t.hidden,
              "fks": [{"column": f.column, "ref_table": f.ref_table, "ref_column": f.ref_column} for f in t.fks],
-             "columns": [{"name": c.name, "type": c.type, "pk": c.pk, "hidden": c.hidden} for c in t.columns]}
+             "columns": [{"name": c.name, "type": c.type, "pk": c.pk, "hidden": c.hidden, "pii": c.pii} for c in t.columns]}
             for t in self.tables.values()
         ]
 
@@ -158,6 +162,8 @@ def render(schema: SchemaInfo, table_names: list[str] | None = None, mode: str =
             line = f"  {c.name} {c.type}"
             if c.pk:
                 line += " PK"
+            if c.pii:
+                line += " (personal data)"
             f = fk_map.get(c.name.lower())
             if f:
                 line += f" -> {f.ref_table}.{f.ref_column}"
@@ -167,6 +173,9 @@ def render(schema: SchemaInfo, table_names: list[str] | None = None, mode: str =
             elif c.samples and c.enum_values:
                 line += "   (categorical)"
             out.append(line)
+        private = [c.name for c in t.columns if c.hidden]
+        if private:
+            out.append(f"  PRIVATE (exists, but never available to you): {', '.join(private)}")
     return "\n".join(out)
 
 
@@ -191,27 +200,44 @@ def tokens(text: str) -> list[str]:
     return out
 
 
-def select_tables(question: str, schema: SchemaInfo, extra_text: str = "") -> list[str]:
-    """Small schema -> everything. Large schema -> lexical scoring + foreign-key expansion."""
-    visible = schema.visible_tables()
-    if len(visible) <= config.SMALL_SCHEMA_TABLES:
-        return [t.name for t in visible]
+def keyword_scores(question: str, schema: SchemaInfo, extra_text: str = "") -> dict[str, float]:
+    """Lexical score per visible table: table-name hits x3, column-name hits x1, sample-value hits x1.5."""
     q = set(tokens(question + " " + extra_text))
     scores: dict[str, float] = {}
-    for t in visible:
-        s = 0.0
-        name_tokens = set(tokens(t.name.replace("_", " ")))
-        s += 3.0 * len(q & name_tokens)
+    for t in schema.visible_tables():
+        s = 3.0 * len(q & set(tokens(t.name.replace("_", " "))))
         for c in t.visible_columns():
             s += 1.0 * len(q & set(tokens(c.name.replace("_", " "))))
             for v in c.samples:
                 s += 1.5 * len(q & set(tokens(v)))
         if s:
             scores[t.name] = s
-    ranked = [n for n, _ in sorted(scores.items(), key=lambda kv: -kv[1])][: config.TOP_K_TABLES]
-    chosen = {n.lower() for n in ranked}
+    return scores
+
+
+def keyword_ranking(question: str, schema: SchemaInfo, extra_text: str = "") -> list[str]:
+    return [n for n, _ in sorted(keyword_scores(question, schema, extra_text).items(), key=lambda kv: -kv[1])]
+
+
+def fuse(keyword_ranked: list[str], vector_ranked: list[str] | None, mode: str = "keyword", k: int = 6) -> list[str]:
+    """Pick the top-k table names. keyword = lexical only; vector = embeddings only; hybrid = reciprocal rank fusion
+    (each list gives a table 1/(60+rank); the sums decide). Falls back to keyword when there is no vector ranking."""
+    if mode == "keyword" or not vector_ranked:
+        return keyword_ranked[:k]
+    if mode == "vector":
+        return vector_ranked[:k]
+    score: dict[str, float] = {}
+    for ranking in (keyword_ranked, vector_ranked):
+        for i, name in enumerate(ranking):
+            score[name] = score.get(name, 0.0) + 1.0 / (60 + i + 1)
+    return [n for n, _ in sorted(score.items(), key=lambda kv: -kv[1])][:k]
+
+
+def expand_with_links(ranked: list[str], schema: SchemaInfo) -> list[str]:
+    """Add tables referenced by foreign keys of the chosen ones, and junction tables that link two chosen tables."""
+    visible = schema.visible_tables()
     by_key = {t.name.lower(): t for t in visible}
-    # expand: referenced tables of selected tables, and junction tables linking two selected tables
+    chosen = {n.lower() for n in ranked}
     for n in list(chosen):
         for f in by_key[n].fks:
             if f.ref_table.lower() in by_key:
@@ -219,6 +245,16 @@ def select_tables(question: str, schema: SchemaInfo, extra_text: str = "") -> li
     for t in visible:
         if t.name.lower() not in chosen and len({f.ref_table.lower() for f in t.fks} & chosen) >= 2:
             chosen.add(t.name.lower())
-    if not chosen:
-        chosen = {t.name.lower() for t in visible[: config.TOP_K_TABLES]}
     return [by_key[n].name for n in by_key if n in chosen]
+
+
+def select_tables(question: str, schema: SchemaInfo, extra_text: str = "",
+                  vector_ranked: list[str] | None = None, mode: str = "keyword") -> list[str]:
+    """Small schema -> everything. Large schema -> keyword and/or vector ranking + foreign-key expansion."""
+    visible = schema.visible_tables()
+    if len(visible) <= config.SMALL_SCHEMA_TABLES:
+        return [t.name for t in visible]
+    ranked = fuse(keyword_ranking(question, schema, extra_text), vector_ranked, mode, config.TOP_K_TABLES)
+    if not ranked:
+        ranked = [t.name for t in visible[: config.TOP_K_TABLES]]
+    return expand_with_links(ranked, schema)

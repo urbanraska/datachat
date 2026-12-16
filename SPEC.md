@@ -128,6 +128,8 @@ What this guarantees (and doesn't): under exchangeability, at least 1−α of *c
 
 ### 3.8 Observability
 
+Phase 1 adds structured JSON logs (`app/obs.py`): one line per pipeline stage and per request, with a request id; question text, SQL and values are never logged.
+
 Every run logs latency per stage, token counts, correction rounds, and failure type (`syntax`, `unknown_name`, `not_select`, `timeout`, `empty`, `other`). A `/api/stats` summary powers the README numbers.
 
 ## 4. Evaluation (the credibility layer)
@@ -178,3 +180,7 @@ Safety tests (`tests/`) are separate from accuracy evals: a corpus of malicious 
 - *"What if it's confidently wrong?"* — Glossary, assumptions line, self-consistency abstention with conformal calibration, and what that does and doesn't guarantee.
 - *"Is it agentic RAG?"* — Yes: the model chooses retrieval tools in a bounded loop; show the trace and config F vs E (accuracy, tokens, tool calls). Be ready to say where it does not help (small schemas) and what the guardrails are.
 - *"Postgres?"* — Adapter interface and the exact list of what changes.
+
+## 8. Phase 1 addendum: Postgres coffee shop
+
+Dialect-aware pipeline (`sqlite` | `postgres`); `app/pg.py` adapter with a read-only role, column grants, 5 s timeout, server-side cursor caps; `app/coffee_pg.py` dataset (13 tables) and glossary; `app/vecsearch.py` (pgvector, HashEmbedder, GeminiEmbedder); `app/masking.py` (regex, Sensitive Data Protection); 25 gold questions in `eval/golden_coffee.jsonl`; retrieval comparison in `eval/schema_retrieval.py`. Endpoint: `POST /api/connect/coffee`. See `docs/adr/0001-postgres-phase-1.md` and `docs/LAB.md`.

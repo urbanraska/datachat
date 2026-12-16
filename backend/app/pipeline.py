@@ -12,7 +12,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Iterator
 
-from . import config
+from . import config, obs
 from .adapter import ExecResult, QueryRefused, SQLiteAdapter
 from .llm import GenRequest, LLMProvider, SQLAnswer, ToolTurn
 from .schema import SchemaInfo, render, select_tables, tokens
@@ -38,14 +38,32 @@ class PipelineConfig:
 @dataclass
 class SessionCtx:
     session_id: str
-    kind: str
-    db_path: Path
+    kind: str                      # demo | upload | pg
+    db_path: Any                   # Path for SQLite files; a target name such as "pg:coffee" for Postgres
     schema: SchemaInfo
     store: Store
+    index: Any = None              # optional vector index (see vecsearch.py)
+
+    @property
+    def dialect(self) -> str:
+        return "postgres" if self.kind == "pg" else "sqlite"
 
     @property
     def today(self) -> str:
-        return ANCHOR.isoformat() if self.kind == "demo" else date.today().isoformat()
+        # The seeded demo data ends on a fixed day, so "today" is that day (otherwise "last month" would be empty).
+        # Uploaded databases use the real date.
+        return ANCHOR.isoformat() if self.kind in ("demo", "pg") else date.today().isoformat()
+
+    def vector_rank(self, text: str) -> list[str]:
+        """Tables ranked by embedding similarity; [] when no index or in keyword mode. Never raises: a vector failure
+        just means the keyword ranking is used."""
+        if self.index is None or config.SEARCH_MODE == "keyword":
+            return []
+        try:
+            return self.index.rank_tables(self.session_id, text, self.schema)
+        except Exception as e:
+            obs.log("vector_search_failed", "WARNING", error_type=type(e).__name__)
+            return []
 
 
 def load_threshold(default: float = 0.34) -> float:
@@ -87,11 +105,11 @@ def classify_error(err: str, ftype: str | None) -> str:
     e = err.lower()
     if "budget" in e or "interrupted" in e:
         return "timeout"
-    if "no such column" in e or "no such table" in e:
+    if "no such column" in e or "no such table" in e or "does not exist" in e:
         return "unknown_name"
     if "syntax" in e:
         return "syntax"
-    if "refused" in e or "not authorized" in e:
+    if "refused" in e or "not authorized" in e or "permission denied" in e:
         return "not_select"
     return "other"
 
@@ -122,11 +140,25 @@ class Pipeline:
     def __init__(self, provider: LLMProvider, adapter: SQLiteAdapter | None = None):
         self.provider = provider
         self.adapter = adapter or SQLiteAdapter()
+        self._pg_adapter = None
+
+    def adapter_for(self, ctx: SessionCtx):
+        """SQLite sessions use the (injectable) SQLite adapter; Postgres sessions use PostgresAdapter, imported lazily
+        so a SQLite-only install does not need psycopg."""
+        if ctx.dialect == "postgres":
+            if self._pg_adapter is None:
+                from .pg import PostgresAdapter
+                self._pg_adapter = PostgresAdapter()
+            return self._pg_adapter
+        return self.adapter
 
     # ------------------------------------------------------------------------------------------
     def _stage(self, trace: list, name: str, status: str, detail: str = "", ms: int = 0, **extra) -> dict:
         ev = {"type": "stage", "name": name, "status": status, "detail": detail, "ms": ms, **extra}
         trace.append(ev)
+        # structured log: names, statuses and timings only (never question text, SQL or values)
+        obs.log("pipeline_stage", "WARNING" if status == "fail" else "INFO", stage=name, status=status, ms=ms,
+                tool=extra.get("tool"), failure_type=extra.get("failure_type"))
         return ev
 
     def _attempt(self, ctx: SessionCtx, sql: str, cfg: PipelineConfig, trace: list):
@@ -135,7 +167,7 @@ class Pipeline:
         tables: list[str] = []
         if cfg.validate:
             t = time.monotonic()
-            v: ValidationResult = validate(sql, ctx.schema)
+            v: ValidationResult = validate(sql, ctx.schema, ctx.dialect)
             ms = int((time.monotonic() - t) * 1000)
             if not v.ok:
                 yield self._stage(trace, "validate", "fail", v.error_text, ms, failure_type=v.failure_type)
@@ -147,20 +179,27 @@ class Pipeline:
         else:
             yield self._stage(trace, "validate", "skipped", "validation disabled (ablation)")
 
-        conn = self.adapter.connect(ctx.db_path, ctx.schema.hidden_tables(), ctx.schema.hidden_columns())
+        adapter = self.adapter_for(ctx)
+        try:
+            conn = adapter.connect(ctx.db_path, ctx.schema.hidden_tables(), ctx.schema.hidden_columns())
+        except Exception as e:      # database unreachable (for example Postgres is down)
+            msg = f"Could not connect to the database ({type(e).__name__})."
+            yield self._stage(trace, "execute", "fail", msg, 0, failure_type="db_unavailable")
+            return None, msg, "db_unavailable", warnings, tables
         try:
             rows = {t.name.lower(): t.row_count for t in ctx.schema.tables.values()}
-            flags = self.adapter.plan_flags(conn, sql, rows)
+            flags = adapter.plan_flags(conn, sql, rows)
             warnings += flags
             yield self._stage(trace, "plan", "warn" if flags else "ok",
                               "; ".join(flags) if flags else "query plan looks fine (indexed / small tables)")
             t = time.monotonic()
             try:
-                res = self.adapter.execute(conn, sql, cfg.max_rows)
+                res = adapter.execute(conn, sql, cfg.max_rows)
             except QueryRefused as e:
                 yield self._stage(trace, "execute", "fail", str(e), int((time.monotonic() - t) * 1000), failure_type=e.kind)
                 return None, str(e), e.kind, warnings, tables
-            detail = f"{len(res.rows)} row(s) in {res.elapsed_ms} ms via read-only connection + authorizer" + \
+            how = "read-only role + read-only transaction" if ctx.dialect == "postgres" else "read-only connection + authorizer"
+            detail = f"{len(res.rows)} row(s) in {res.elapsed_ms} ms via {how}" + \
                      (" (truncated)" if res.truncated else "")
             yield self._stage(trace, "execute", "ok", detail, res.elapsed_ms)
             return res, "", None, warnings, tables
@@ -186,7 +225,8 @@ class Pipeline:
         context = ctx.store.recent_ok(ctx.session_id, 2)
         visible = ctx.schema.visible_tables()
         box = ToolBox(ctx, question)
-        areq = GenRequest(question=question, schema_text=", ".join(t.name for t in visible), today=ctx.today, context=context)
+        areq = GenRequest(question=question, schema_text=", ".join(t.name for t in visible), today=ctx.today, context=context,
+                          dialect=ctx.dialect)
         turns: list[ToolTurn] = []
         tok_in = tok_out = 0
         used: list[str] = []
@@ -257,7 +297,8 @@ class Pipeline:
             qtok = set(tokens(question))
             fired = {k: v for k, v in glossary_all.items() if tokens(k) and set(tokens(k)) <= qtok}
             extra = " ".join(fired.keys()) + " " + " ".join(fired.values())
-            names = select_tables(question, ctx.schema, extra)
+            names = select_tables(question, ctx.schema, extra, vector_ranked=ctx.vector_rank(question + " " + extra),
+                                  mode=config.SEARCH_MODE)
             schema_text = render(ctx.schema, names, cfg.grounding)
             examples = ctx.store.search_verified(ctx.session_id, question, ctx.schema.fingerprint()) if cfg.fewshot else []
             context = ctx.store.recent_ok(ctx.session_id, 2)
@@ -270,7 +311,7 @@ class Pipeline:
             yield self._stage(trace, "ground", "ok", detail, int((time.monotonic() - t) * 1000))
 
         req = GenRequest(question=question, schema_text=schema_text, today=ctx.today,
-                         glossary=glossary_req, examples=examples, context=context)
+                         glossary=glossary_req, examples=examples, context=context, dialect=ctx.dialect)
 
         # 2 GENERATE --------------------------------------------------------------------------
         t = time.monotonic()
@@ -390,6 +431,10 @@ class Pipeline:
         if status in ("ok", "low_confidence") and res is not None and not res.rows and failure_type is None:
             failure_type = "empty"
         hid = ctx.store.add_history(ctx.session_id, question, sql, status, rounds, latency, tokens[0], tokens[1], failure_type)
+        obs.log("pipeline_result", "ERROR" if status == "error" else "INFO", status=status, failure_type=failure_type,
+                rounds=rounds, latency_ms=latency, tokens_in=tokens[0], tokens_out=tokens[1],
+                rows=len(res.rows) if res is not None else 0, dialect=ctx.dialect, session_kind=ctx.kind,
+                agent_steps=(agent or {}).get("steps"), question_hash=obs.short_hash(question), question_chars=len(question))
         out: dict[str, Any] = {
             "type": "result", "history_id": hid, "status": status, "question": question, "sql": sql,
             "explanation": explanation or (answer.explanation if answer else ""),
