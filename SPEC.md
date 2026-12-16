@@ -189,3 +189,7 @@ Dialect-aware pipeline (`sqlite` | `postgres`); `app/pg.py` adapter with a read-
 
 `app/reviewer.py`: a Google ADK 2 `Workflow` (auditor, then judge) that reviews a finished answer and returns a `Verdict`. Hooked into `pipeline.py` as stage `review`, after execute and before confidence. Opt-in (`DATACHAT_REVIEWER=on`, `PipelineConfig.review`). One revision at most; fails open; the reviewer sees result numbers and only small categorical text columns. Offline tests: `tests/test_reviewer.py` (fake ADK model). Trap set: `eval/review_traps.py` (8 wrong and 11 correct answers). See `docs/adr/0002-reviewer-agent.md` and `docs/LAB-PHASE2.md`.
 
+## 10. Phase 3a addendum: Cloud SQL with Terraform
+
+`infra/terraform/` (Cloud SQL for PostgreSQL 16, generated passwords in Secret Manager, connection-string secrets, IAM) and `infra/cloud/` (00 budget alert, 01 create, 02 init database, 99 teardown). Roles are made by `infra/cloud/init_roles.sql`, not by Terraform. `deploy.yml` adds the Cloud SQL socket and secrets only when the repository variable `SQL_CONNECTION` is set. Not run against Google Cloud when written. See `docs/adr/0003-cloud-sql-terraform.md` and `docs/LAB-PHASE3.md`.
+

@@ -212,9 +212,20 @@ An optional second opinion on each answer, built with Google ADK 2. Off by defau
 
 Hands-on guide: [`docs/LAB-PHASE2.md`](docs/LAB-PHASE2.md). Design reasons: [`docs/adr/0002-reviewer-agent.md`](docs/adr/0002-reviewer-agent.md).
 
+## Live Postgres on Google Cloud (Phase 3a)
+
+Infrastructure code to run the Postgres version on Cloud SQL, with Terraform and four numbered scripts in `infra/cloud/`. Written and checked here; **not yet run against Google Cloud**. The first real run is the lab.
+
+- **Cost first:** step 0 creates a budget alert, and the creation script refuses to run without it. An alert only sends email. `99_teardown.sh` is what stops the cost.
+- **Database:** Cloud SQL for PostgreSQL 16, smallest shared-core size, one zone, disk auto-grow off. No direct internet connections; Cloud Run reaches it through the Cloud SQL socket.
+- **Roles:** created with SQL, not Terraform, so the read-only role is not given administrator rights. The running API never receives the owner password.
+- **Tested here:** the role script (twice, on PostgreSQL 16), the seeder, and the 41 Postgres tests against a database built from that script. **Not tested here:** `terraform plan` and `apply`, the budget command, and Cloud SQL itself.
+
+Guide: [`docs/LAB-PHASE3.md`](docs/LAB-PHASE3.md). Reasons: [`docs/adr/0003-cloud-sql-terraform.md`](docs/adr/0003-cloud-sql-terraform.md).
+
 ## Next steps
 
-Sign-in and row-level security, document upload (LangChain loaders only), infrastructure as code, and cloud dashboards. Larger multi-table schemas to measure where agentic retrieval pays off.
+Document upload (LangChain loaders only), sign-in and row-level security, document upload (LangChain loaders only), infrastructure as code, and cloud dashboards. Larger multi-table schemas to measure where agentic retrieval pays off.
 
 ## License
 

@@ -49,17 +49,28 @@ jobs:
           docker build -t "$IMAGE" backend
           docker push "$IMAGE"
 
+      # Phase 3: if the repository variable SQL_CONNECTION is set (see infra/cloud/01_create.sh), the API is also given
+      # the Cloud SQL socket and the two connection-string secrets. If it is not set, this deploys exactly as before.
       - name: Deploy API
+        env:
+          SQL_CONNECTION: ${{ vars.SQL_CONNECTION }}
         run: |
           WEB_URL="https://${WEB_SERVICE}-${{ vars.PROJECT_NUMBER }}.${REGION}.run.app"
+          SECRETS="GEMINI_API_KEY=gemini-api-key:latest"
+          EXTRA=()
+          if [ -n "$SQL_CONNECTION" ]; then
+            EXTRA+=(--add-cloudsql-instances "$SQL_CONNECTION")
+            SECRETS="${SECRETS},DATACHAT_PG_COFFEE_DSN=datachat-pg-coffee-dsn:latest,DATACHAT_PG_APP_DSN=datachat-pg-app-dsn:latest"
+          fi
           gcloud run deploy "$API_SERVICE" \
             --image "${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/api:${GITHUB_SHA}" \
             --region "$REGION" \
             --allow-unauthenticated \
             --max-instances 1 \
             --memory 512Mi \
-            --set-secrets "GEMINI_API_KEY=gemini-api-key:latest" \
-            --set-env-vars "GEMINI_MODEL=gemini-3.5-flash-lite,DATACHAT_PROVIDER=auto,DATACHAT_CORS=${WEB_URL}"
+            --set-secrets "$SECRETS" \
+            --set-env-vars "GEMINI_MODEL=gemini-3.5-flash-lite,DATACHAT_PROVIDER=auto,DATACHAT_CORS=${WEB_URL}" \
+            "${EXTRA[@]}"
 
       # ---- frontend (Next.js) ------------------------------------------------
       - name: Read the API address
@@ -101,3 +112,10 @@ jobs:
           # the browser-style request from the web address must be allowed by the API
           curl -fsS -D - -o /dev/null -H "Origin: $WEB_URL" "$API_URL/api/health" | grep -i "^access-control-allow-origin: $WEB_URL" \
             && echo "CORS ok"
+
+      # Only when Cloud SQL is configured: the coffee shop database must answer through the Cloud SQL socket.
+      - name: Check the coffee shop database
+        if: ${{ vars.SQL_CONNECTION != '' }}
+        run: |
+          API_URL="${{ steps.api.outputs.url }}"
+          curl -fsS -X POST "$API_URL/api/connect/coffee" | head -c 300; echo
