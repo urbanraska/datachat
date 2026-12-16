@@ -37,6 +37,7 @@ export type Result = {
   rows: (string | number | null)[][];
   truncated: boolean;
   chart: Chart;
+  review?: { verdict: "approve" | "revise"; issues: string[]; suggestion: string; revised: boolean; first_sql?: string } | null;
   agent?: { steps: number; tools: string[]; tables: string[]; terms: string[]; fallback: boolean } | null;
 };
 

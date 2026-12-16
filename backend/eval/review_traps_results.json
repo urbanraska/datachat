@@ -1,0 +1,8 @@
+{
+  "model": "gemini-3.5-flash-lite",
+  "caught": 8,
+  "bad": 8,
+  "false_alarms": 0,
+  "good": 11,
+  "errors": 0
+}

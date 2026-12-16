@@ -265,7 +265,8 @@ class ChatReq(BaseModel):
 def chat(req: ChatReq):
     ctx = get_ctx(req.session)
     cfg = PipelineConfig(confidence_n=3 if req.confidence else 0, validate=req.validate_sql,
-                         agentic=config.AGENTIC_DEFAULT if req.agentic is None else req.agentic)
+                         agentic=config.AGENTIC_DEFAULT if req.agentic is None else req.agentic,
+                         review=config.REVIEWER == "on")
     return StreamingResponse(sse(pipeline.run(ctx, req.question.strip(), cfg)), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 

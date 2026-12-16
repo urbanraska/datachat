@@ -30,6 +30,8 @@ export function progressText(stages: Stage[]): string {
     case "plan":
     case "execute":
       return "Putting your answer together";
+    case "review":
+      return "Getting a second opinion";
     case "confidence":
       return "Making sure I understood you";
     default:

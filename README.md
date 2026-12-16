@@ -175,6 +175,9 @@ docs/         architecture and mind map
 | `DATACHAT_QUERY_TIMEOUT_S` | `5` | Wall-clock budget per query |
 | `DATACHAT_RATE_LIMIT_PER_MIN` | `30` | Per-IP limit on the question endpoints |
 | `DATACHAT_CORS` | `localhost:3000` | Allowed browser origins |
+| `DATACHAT_REVIEWER` | `off` | `on` adds the ADK reviewer (needs `requirements-reviewer.txt`) |
+| `DATACHAT_REVIEWER_MODEL` | same as `GEMINI_MODEL` | Model for the reviewer |
+| `DATACHAT_REVIEWER_TIMEOUT_S` | `20` | Reviewer gives up after this long and the answer is shown unreviewed |
 
 ## Limitations
 
@@ -194,13 +197,24 @@ A second, optional mode that runs the same pipeline against a real Postgres data
 - **Schema search:** `DATACHAT_SEARCH_MODE=keyword|vector|hybrid`. Vectors live in pgvector (a separate `datachat_app` database); hybrid merges both rankings by reciprocal rank fusion. `python -m eval.schema_retrieval` compares the modes. The offline embedder matches word pieces, not meaning, so real gains need `DATACHAT_EMBEDDER=gemini` (not verified here).
 - **Masking:** personal columns are declared by name and never sampled; other sample values pass a masker before reaching a prompt. The regex masker is tested. The Google Sensitive Data Protection masker is written and unit-tested with a fake client only; it has not been run against the live service.
 - **Logs:** one JSON line per stage and request, with a request id. Question text, SQL and values are never logged, only a short hash. `docs/monitoring.md` lists the metrics and alerts to create; those have not been created or tested on Google Cloud.
-- **Not built yet:** sign-in, Terraform, Google ADK, document upload with LangChain, moving the app store to Postgres, a connection pool, and masking of result rows shown to the owner.
+- **Not built yet:** sign-in, Terraform, document upload with LangChain, moving the app store to Postgres, a connection pool, and masking of result rows shown to the owner.
 
 Hands-on guide for Windows with Docker Desktop: [`docs/LAB.md`](docs/LAB.md). Design reasons: [`docs/adr/0001-postgres-phase-1.md`](docs/adr/0001-postgres-phase-1.md).
 
+## Reviewer agent (Phase 2)
+
+An optional second opinion on each answer, built with Google ADK 2. Off by default: set `DATACHAT_REVIEWER=on` and install `requirements-reviewer.txt`.
+
+- **What it does:** after a query runs, an ADK `Workflow` of two agents (an auditor, then a judge) checks the SQL against the question, the business definitions and a small summary of the result. It catches valid but wrong answers, such as revenue that includes refunds, which no validator rule can see.
+- **What happens on a doubt:** the SQL writer is asked once more with the reviewer's reason. The new SQL goes through the same guards and is not reviewed again. If the new SQL fails, the first answer is kept with a warning.
+- **Safety:** it fails open (an error or timeout shows the answer as before), cannot run SQL, and sees text values only from small categorical columns, through the masker.
+- **Honest limits:** it is a model's opinion, not a proof. It costs about two extra model calls per answer. Tested offline with a fake ADK model, and live against Gemini. On the 19-case trap set (`python -m eval.review_traps`, run 16 Dec 2026, model recorded in `eval/review_traps_results.json`) it flagged 8 of 8 wrong answers and 0 of 11 correct ones. Read that as "on these cases" only: the set is small, written by the author, and every wrong answer breaks a rule that is written in the glossary the reviewer is given. It is not evidence about wrong answers that no definition covers. One review took 2.5 to 18.5 seconds (median 10) in that run, and 7 seconds inside the app on a quiet day.
+
+Hands-on guide: [`docs/LAB-PHASE2.md`](docs/LAB-PHASE2.md). Design reasons: [`docs/adr/0002-reviewer-agent.md`](docs/adr/0002-reviewer-agent.md).
+
 ## Next steps
 
-Phase 2: sign-in and row-level security, document upload (LangChain loaders only), a reviewer agent (Google ADK), infrastructure as code, and cloud dashboards. Larger multi-table schemas to measure where agentic retrieval pays off.
+Sign-in and row-level security, document upload (LangChain loaders only), infrastructure as code, and cloud dashboards. Larger multi-table schemas to measure where agentic retrieval pays off.
 
 ## License
 

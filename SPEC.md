@@ -184,3 +184,8 @@ Safety tests (`tests/`) are separate from accuracy evals: a corpus of malicious 
 ## 8. Phase 1 addendum: Postgres coffee shop
 
 Dialect-aware pipeline (`sqlite` | `postgres`); `app/pg.py` adapter with a read-only role, column grants, 5 s timeout, server-side cursor caps; `app/coffee_pg.py` dataset (13 tables) and glossary; `app/vecsearch.py` (pgvector, HashEmbedder, GeminiEmbedder); `app/masking.py` (regex, Sensitive Data Protection); 25 gold questions in `eval/golden_coffee.jsonl`; retrieval comparison in `eval/schema_retrieval.py`. Endpoint: `POST /api/connect/coffee`. See `docs/adr/0001-postgres-phase-1.md` and `docs/LAB.md`.
+
+## 9. Phase 2 addendum: reviewer agent
+
+`app/reviewer.py`: a Google ADK 2 `Workflow` (auditor, then judge) that reviews a finished answer and returns a `Verdict`. Hooked into `pipeline.py` as stage `review`, after execute and before confidence. Opt-in (`DATACHAT_REVIEWER=on`, `PipelineConfig.review`). One revision at most; fails open; the reviewer sees result numbers and only small categorical text columns. Offline tests: `tests/test_reviewer.py` (fake ADK model). Trap set: `eval/review_traps.py` (8 wrong and 11 correct answers). See `docs/adr/0002-reviewer-agent.md` and `docs/LAB-PHASE2.md`.
+

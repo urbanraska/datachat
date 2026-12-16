@@ -203,6 +203,6 @@ docker compose down -v     # stop and delete all data; the next up rebuilds role
 | Gemini embeddings | Written, never run live |
 | Sensitive Data Protection masking | Written, tested with a fake client only |
 | Log-based metrics and alerts | Documented only |
-| Connection pool, sign-in, Terraform, ADK, LangChain upload | Not built (Phase 2) |
+| Connection pool, sign-in, Terraform, LangChain upload | Not built (Phase 3). The ADK reviewer is Phase 2: see LAB-PHASE2.md |
 
 If something in this lab does not match what you see, that is a finding. Copy the exact message and tell me.

@@ -70,3 +70,8 @@ LOG_FORMAT = os.getenv("DATACHAT_LOG_FORMAT", "json")          # json | off
 
 CORS_ORIGINS = os.getenv("DATACHAT_CORS", "http://localhost:3000,http://127.0.0.1:3000").split(",")
 CONFORMAL_FILE = DATA_DIR / "conformal.json"
+
+# Phase 2: reviewer agent (Google ADK). Off by default; the app works without google-adk installed.
+REVIEWER = os.getenv("DATACHAT_REVIEWER", "off")                       # off | on
+REVIEWER_MODEL = os.getenv("DATACHAT_REVIEWER_MODEL", "")              # empty = same model as GEMINI_MODEL
+REVIEWER_TIMEOUT_S = float(os.getenv("DATACHAT_REVIEWER_TIMEOUT_S", "20"))

@@ -33,6 +33,7 @@ class PipelineConfig:
     max_rows: int = config.MAX_ROWS
     agentic: bool = False          # agentic RAG: the model gathers its own context with tools before writing SQL
     max_agent_steps: int = config.MAX_AGENT_STEPS
+    review: bool = False           # Phase 2: second-opinion reviewer (Google ADK); at most one revision, never a loop
 
 
 @dataclass
@@ -137,8 +138,9 @@ def finalize_chart(spec, res: ExecResult) -> dict | None:
 
 
 class Pipeline:
-    def __init__(self, provider: LLMProvider, adapter: SQLiteAdapter | None = None):
+    def __init__(self, provider: LLMProvider, adapter: SQLiteAdapter | None = None, reviewer: Any = None):
         self.provider = provider
+        self.reviewer = reviewer        # injectable for tests; None = use the configured one when cfg.review is on
         self.adapter = adapter or SQLiteAdapter()
         self._pg_adapter = None
 
@@ -205,6 +207,70 @@ class Pipeline:
             return res, "", None, warnings, tables
         finally:
             conn.close()
+
+    def _quiet_attempt(self, ctx: SessionCtx, sql: str, cfg: PipelineConfig):
+        """validate -> plan -> execute without emitting stages. Returns the same tuple as _attempt."""
+        gen = self._attempt(ctx, sql, cfg, [])
+        try:
+            while True:
+                next(gen)
+        except StopIteration as stop:
+            return stop.value
+
+    def _review(self, ctx: SessionCtx, question: str, cfg: PipelineConfig, trace: list, req: GenRequest,
+                answer: SQLAnswer, res: ExecResult, warnings: list, tables: list):
+        """Phase 2. One second opinion on a finished answer, and at most one revision.
+        Fails open: if the reviewer errors or times out the answer is shown as before.
+        Generator; returns (answer, res, warnings, tables, review_info, tok_in, tok_out)."""
+        from . import reviewer as rv
+        reviewer = self.reviewer or rv.get_reviewer()
+        same = (answer, res, warnings, tables)
+        if reviewer is None:
+            yield self._stage(trace, "review", "skipped", "reviewer is off (DATACHAT_REVIEWER=off)")
+            return (*same, None, 0, 0)
+        t = time.monotonic()
+        inp = rv.ReviewInput(question=question, sql=answer.sql, dialect=ctx.dialect, schema_text=req.schema_text,
+                             glossary=req.glossary, columns=res.columns, rows=res.rows, truncated=res.truncated)
+        try:
+            out = reviewer.review(inp)
+        except Exception as e:      # fail open: a broken reviewer must never block an answer
+            obs.log("reviewer_failed", "WARNING", error_type=type(e).__name__)
+            yield self._stage(trace, "review", "skipped", f"reviewer unavailable ({type(e).__name__}); answer shown unreviewed",
+                              int((time.monotonic() - t) * 1000))
+            return (*same, None, 0, 0)
+        v = out.verdict
+        info: dict[str, Any] = {"verdict": v.verdict, "issues": v.issues, "suggestion": v.suggestion, "revised": False}
+        if v.verdict == "approve":
+            obs.log("reviewer_verdict", verdict="approve", ms=out.ms)
+            yield self._stage(trace, "review", "ok", "second opinion agrees with the answer", out.ms)
+            return (*same, info, 0, 0)
+
+        issues = "; ".join(v.issues) or "the reviewer doubts this answer"
+        flagged = list(warnings) + [f"Reviewer doubts this answer: {issues}"]
+        obs.log("reviewer_verdict", "WARNING", verdict="revise", ms=out.ms, issues=len(v.issues))
+        if not cfg.correct:
+            yield self._stage(trace, "review", "warn", f"reviewer doubts the answer: {issues}", out.ms)
+            return (answer, res, flagged, tables, info, 0, 0)
+        feedback = f"A reviewer found a problem with the SQL: {issues}. {v.suggestion}".strip()
+        try:
+            gen2 = self.provider.generate(GenRequest(**{**req.__dict__, "feedback": (answer.sql, feedback)}))
+            new = gen2.answers[0]
+        except Exception as e:
+            yield self._stage(trace, "review", "warn", f"reviewer doubts the answer ({issues}); revision failed ({type(e).__name__})", out.ms)
+            return (answer, res, flagged, tables, info, 0, 0)
+        r2, err2, _ft, w2, t2 = self._quiet_attempt(ctx, new.sql, cfg) if new.sql.strip() else (None, "no SQL", None, [], [])
+        if r2 is None:
+            yield self._stage(trace, "review", "warn",
+                              f"reviewer doubts the answer ({issues}); the revised SQL did not pass the guards, so the first answer is kept",
+                              int((time.monotonic() - t) * 1000))
+            return (answer, res, flagged, tables, info, gen2.tokens_in, gen2.tokens_out)
+        info["revised"] = True
+        info["first_sql"] = answer.sql
+        yield self._stage(trace, "review", "ok",
+                          f"reviewer found a problem ({issues}); answer revised once and re-checked by the guards (the revision is not reviewed again)",
+                          int((time.monotonic() - t) * 1000))
+        return (new, r2, list(w2) + ["Revised after review; the revised SQL was not reviewed again."], t2, info,
+                gen2.tokens_in, gen2.tokens_out)
 
     def _quiet_signature(self, ctx: SessionCtx, sql: str, cfg: PipelineConfig) -> str | None:
         """Run a candidate without emitting stages; None when it fails."""
@@ -366,6 +432,14 @@ class Pipeline:
                                failure_type=classify_error(err, ftype), rounds=rounds, correction=correction, tokens=(tok_in, tok_out), agent=agent_info)
             return
 
+        # 5b REVIEW (optional, Phase 2) ------------------------------------------------------------
+        review_info = None
+        if cfg.review:
+            answer, res, warnings, tables, review_info, r_in, r_out = yield from self._review(
+                ctx, question, cfg, trace, req, answer, res, warnings, tables)
+            tok_in += r_in
+            tok_out += r_out
+
         # 6 CONFIDENCE (optional) -----------------------------------------------------------------
         confidence = None
         status = "ok"
@@ -402,7 +476,7 @@ class Pipeline:
 
         yield self._finish(ctx, question, trace, started, status=status, sql=answer.sql, answer=answer, res=res,
                            warnings=warnings, tables=tables, rounds=rounds, correction=correction, confidence=confidence,
-                           alternatives=alternatives, tokens=(tok_in, tok_out), agent=agent_info)
+                           alternatives=alternatives, tokens=(tok_in, tok_out), agent=agent_info, review=review_info)
 
     # ------------------------------------------------------------------------------------------
     def run_sql(self, ctx: SessionCtx, question: str, sql: str, cfg: PipelineConfig | None = None) -> Iterator[dict]:
@@ -426,7 +500,7 @@ class Pipeline:
                 failure_type: str | None = None, rounds: int = 0, correction: dict | None = None,
                 confidence: dict | None = None, alternatives: list | None = None, clarification: dict | None = None,
                 warnings: list | None = None, tables: list | None = None, tokens: tuple[int, int] = (0, 0),
-                explanation: str | None = None, agent: dict | None = None) -> dict:
+                explanation: str | None = None, agent: dict | None = None, review: dict | None = None) -> dict:
         latency = int((time.monotonic() - started) * 1000)
         if status in ("ok", "low_confidence") and res is not None and not res.rows and failure_type is None:
             failure_type = "empty"
@@ -444,7 +518,7 @@ class Pipeline:
             "correction": correction, "confidence": confidence, "alternatives": alternatives or [],
             "clarification": clarification, "trace": trace, "latency_ms": latency,
             "tokens": {"in": tokens[0], "out": tokens[1]},
-            "columns": [], "rows": [], "truncated": False, "chart": None, "agent": agent,
+            "columns": [], "rows": [], "truncated": False, "chart": None, "agent": agent, "review": review,
         }
         if res is not None:
             out.update(columns=res.columns, rows=res.rows, truncated=res.truncated, executed_sql=res.executed_sql,

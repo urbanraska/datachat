@@ -8,6 +8,7 @@ const LABEL: Record<string, string> = {
   correct: "Correct",
   plan: "Plan check",
   execute: "Execute",
+  review: "Second opinion",
   confidence: "Confidence",
   reply: "Reply",
 };

@@ -1,0 +1,3 @@
+# Phase 2: only needed when DATACHAT_REVIEWER=on
+-r requirements.txt
+google-adk>=2.16
