@@ -8,7 +8,22 @@ PROJECT_ID="${PROJECT_ID:-datachat-517215}"
 REGION="${REGION:-asia-south1}"
 STATE_BUCKET="${STATE_BUCKET:-${PROJECT_ID}-tfstate}"
 
-command -v terraform >/dev/null || { echo "terraform not found. Cloud Shell has it; on your own computer install it first."; exit 1; }
+# Cloud Shell ships a stub called "terraform" that only prints install instructions, so check that it really runs,
+# and if not, install the real program into your home folder (no sudo needed; it stays between sessions).
+TF_VERSION="${TF_VERSION:-1.9.8}"
+export PATH="$HOME/bin:$PATH"   # our own copy first, so it wins over the stub
+# The stub prints text and exits with success, so "it ran" proves nothing. Only real Terraform prints "Terraform v1.x.x".
+tf_ok() { terraform version 2>/dev/null | head -1 | grep -Eq '^Terraform v[0-9]+\.[0-9]+'; }
+if ! tf_ok; then
+  echo "Installing Terraform ${TF_VERSION} into ~/bin ..."
+  mkdir -p "$HOME/bin"
+  curl -fsSL -o /tmp/terraform.zip "https://releases.hashicorp.com/terraform/${TF_VERSION}/terraform_${TF_VERSION}_linux_amd64.zip"
+  unzip -o -q /tmp/terraform.zip -d "$HOME/bin"
+  chmod +x "$HOME/bin/terraform"
+  hash -r
+fi
+tf_ok || { echo "Terraform still does not run. Stopping. Nothing was created."; exit 1; }
+echo "Terraform ready: $(terraform version | head -1)"
 gcloud config set project "$PROJECT_ID" >/dev/null
 
 echo "Checking that the budget alert from step 0 exists..."
@@ -29,6 +44,7 @@ fi
 cd "$(dirname "$0")/../terraform"
 terraform init -backend-config="bucket=${STATE_BUCKET}" -backend-config="prefix=datachat/pg"
 terraform plan -out=tfplan
+[ -s tfplan ] || { echo "No plan file was written, so something failed above. Stopping. Nothing was created."; exit 1; }
 
 echo
 echo "Read the plan above. It creates one Cloud SQL instance, five secret groups and a few permissions."
@@ -38,7 +54,8 @@ read -r -p 'Type "yes" to create it: ' ANSWER
 
 terraform apply tfplan
 
-CONN="$(terraform output -raw connection_name)"
+CONN="$(terraform output -raw connection_name 2>/dev/null || true)"
+[ -n "$CONN" ] || { echo "Terraform finished without a database connection name, so nothing was created. Stopping."; exit 1; }
 echo
 echo "Done. Add ONE more GitHub repository variable (Settings > Secrets and variables > Actions > Variables):"
 echo "  SQL_CONNECTION = ${CONN}"

@@ -11,6 +11,9 @@ PROJECT_ID="${PROJECT_ID:-datachat-517215}"
 REGION="${REGION:-asia-south1}"
 STATE_BUCKET="${STATE_BUCKET:-${PROJECT_ID}-tfstate}"
 
+export PATH="$HOME/bin:$PATH"
+terraform version 2>/dev/null | head -1 | grep -Eq '^Terraform v[0-9]+\.[0-9]+' || { echo "Real Terraform is not installed. Run infra/cloud/01_create.sh once to install it."; exit 1; }
+
 gcloud config set project "$PROJECT_ID" >/dev/null
 read -r -p 'This deletes the database and cannot be undone. Type "delete" to continue: ' ANSWER
 [ "$ANSWER" = "delete" ] || { echo "Stopped. Nothing was deleted."; exit 0; }
