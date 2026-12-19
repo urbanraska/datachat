@@ -26,6 +26,10 @@ tf_ok || { echo "Terraform still does not run. Stopping. Nothing was created."; 
 echo "Terraform ready: $(terraform version | head -1)"
 gcloud config set project "$PROJECT_ID" >/dev/null
 
+# Terraform reads the project's details through the Cloud Resource Manager API. It is free, but it is off in a new project.
+echo "Making sure the free helper APIs Terraform needs are on..."
+gcloud services enable cloudresourcemanager.googleapis.com serviceusage.googleapis.com
+
 echo "Checking that the budget alert from step 0 exists..."
 BILLING_ACCOUNT="$(gcloud billing projects describe "$PROJECT_ID" --format='value(billingAccountName)' | sed 's#billingAccounts/##')"
 if [ -z "$BILLING_ACCOUNT" ] || ! gcloud billing budgets list --billing-account="$BILLING_ACCOUNT" --format='value(displayName)' 2>/dev/null | grep -q "DataChat monthly"; then

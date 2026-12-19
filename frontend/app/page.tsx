@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import AnswerCard from "@/components/AnswerCard";
 import DataPage from "@/components/DataPage";
+import DocsPage from "@/components/DocsPage";
 import GlossaryDialog from "@/components/GlossaryDialog";
 import Overview from "@/components/Overview";
 // DISABLED with "What I can see": the right-hand panel that lists tables and columns.
@@ -177,7 +178,9 @@ export default function Home() {
 
       <div className="main">
         {view === "overview" && demo && <Overview session={schema.session} onAsk={ask} />}
-        {view !== "overview" && view !== "ask" && demo && <DataPage key={view} session={schema.session} {...PAGES[view]} />}
+        {view !== "overview" && view !== "ask" && view !== "docs" && demo && <DataPage key={view} session={schema.session} {...PAGES[view]} />}
+
+        {view === "docs" && <DocsPage />}
 
         {view === "ask" && (
           <div className="ask">

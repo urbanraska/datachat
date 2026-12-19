@@ -178,6 +178,11 @@ docs/         architecture and mind map
 | `DATACHAT_REVIEWER` | `off` | `on` adds the ADK reviewer (needs `requirements-reviewer.txt`) |
 | `DATACHAT_REVIEWER_MODEL` | same as `GEMINI_MODEL` | Model for the reviewer |
 | `DATACHAT_REVIEWER_TIMEOUT_S` | `20` | Reviewer gives up after this long and the answer is shown unreviewed |
+| `DATACHAT_DOCS` | `on` | `off` hides the documents feature |
+| `DATACHAT_DOCSTORE` | `pg` | `pg` (pgvector) or `memory` (no database; tests) |
+| `DATACHAT_EMBEDDER` / `DATACHAT_EMBED_DIM` | `hash` / `256` | Use `gemini` / `768` for real meaning-based search (the Cloud Run deploy sets this) |
+| `DATACHAT_DOC_MAX_MB`, `_MAX_FILES`, `_MAX_CHUNKS`, `_MAX_PAGES` | `5`, `5`, `400`, `150` | Upload limits per file and per workspace |
+| `DATACHAT_DOC_TTL_HOURS` | `24` | Uploads older than this are removed |
 
 ## Limitations
 
@@ -214,18 +219,29 @@ Hands-on guide: [`docs/LAB-PHASE2.md`](docs/LAB-PHASE2.md). Design reasons: [`do
 
 ## Live Postgres on Google Cloud (Phase 3a)
 
-Infrastructure code to run the Postgres version on Cloud SQL, with Terraform and four numbered scripts in `infra/cloud/`. Written and checked here; **not yet run against Google Cloud**. The first real run is the lab.
+Infrastructure code to run the Postgres version on Cloud SQL, with Terraform and four numbered scripts in `infra/cloud/`. Run live in December 2026: Terraform created 23 resources, and the live API reached the database.
 
 - **Cost first:** step 0 creates a budget alert, and the creation script refuses to run without it. An alert only sends email. `99_teardown.sh` is what stops the cost.
 - **Database:** Cloud SQL for PostgreSQL 16, smallest shared-core size, one zone, disk auto-grow off. No direct internet connections; Cloud Run reaches it through the Cloud SQL socket.
 - **Roles:** created with SQL, not Terraform, so the read-only role is not given administrator rights. The running API never receives the owner password.
-- **Tested here:** the role script (twice, on PostgreSQL 16), the seeder, and the 41 Postgres tests against a database built from that script. **Not tested here:** `terraform plan` and `apply`, the budget command, and Cloud SQL itself.
+- **Checked live:** `plan`, `apply`, the budget command, the role script on Cloud SQL, the seeder, and the deployed API listing the shop tables. **Not yet confirmed:** the monthly price, and the browser questions on the live site.
 
 Guide: [`docs/LAB-PHASE3.md`](docs/LAB-PHASE3.md). Reasons: [`docs/adr/0003-cloud-sql-terraform.md`](docs/adr/0003-cloud-sql-terraform.md).
 
+## Ask your documents (Phase 3b)
+
+Upload a PDF, Word or text file, then ask questions about it. Answers cite the passage and page they came from, and the app says "not in the documents" when it cannot find the answer.
+
+- **Pipeline:** LangChain loaders and `RecursiveCharacterTextSplitter` cut the file into overlapping chunks. Gemini embeds each chunk. Postgres with pgvector stores them. A question retrieves the 5 closest chunks, and Gemini answers from those only.
+- **Safety:** excerpts are fenced and treated as untrusted text. Every query is limited to one workspace id. Limits: 5 MB, 5 files, 400 chunks. Files are removed after 24 hours.
+- **Offline mode:** with no key, the app returns the best matching sentences. It works and is tested, but it does not reason.
+- **Tested here:** loaders on real PDF and Word files, both stores (including PostgreSQL 16 with pgvector), the API, and the 8-question sample check offline. **Not run here:** real Gemini embeddings and answers. Run `python eval/doc_questions.py` to measure them.
+
+Guide: [`docs/LAB-PHASE3B.md`](docs/LAB-PHASE3B.md). Reasons: [`docs/adr/0004-document-qa.md`](docs/adr/0004-document-qa.md).
+
 ## Next steps
 
-Document upload (LangChain loaders only), sign-in and row-level security, document upload (LangChain loaders only), infrastructure as code, and cloud dashboards. Larger multi-table schemas to measure where agentic retrieval pays off.
+Sign-in and row-level security, a connection pool, cloud dashboards, and reading scanned documents (OCR). Larger multi-table schemas to measure where agentic retrieval pays off.
 
 ## License
 

@@ -1,0 +1,122 @@
+{
+  "embedder": "gemini",
+  "answerer": "gemini",
+  "model": "gemini-3.5-flash-lite",
+  "passed": 8,
+  "total": 8,
+  "rows": [
+    {
+      "id": "d01",
+      "question": "How many days do I have to return unopened beans?",
+      "expect": [
+        "30"
+      ],
+      "found": true,
+      "answer": "You have 30 days from delivery to return unopened bags of beans for a full refund [2].",
+      "got_found": true,
+      "ms": 1547,
+      "pass": true,
+      "cited": [
+        2
+      ]
+    },
+    {
+      "id": "d02",
+      "question": "What is the smallest wholesale order a cafe can place?",
+      "expect": [
+        "10 bags"
+      ],
+      "found": true,
+      "answer": "Cafes must order at least 10 bags of the same roast in one order [1].",
+      "got_found": true,
+      "ms": 1122,
+      "pass": true,
+      "cited": [
+        1
+      ]
+    },
+    {
+      "id": "d03",
+      "question": "For how long can I pause my subscription?",
+      "expect": [
+        "3 months"
+      ],
+      "found": true,
+      "answer": "You can pause a subscription for up to 3 months [1].",
+      "got_found": true,
+      "ms": 1804,
+      "pass": true,
+      "cited": [
+        1
+      ]
+    },
+    {
+      "id": "d04",
+      "question": "How soon after roasting does my order ship?",
+      "expect": [
+        "48 hours"
+      ],
+      "found": true,
+      "answer": "Because every bag is roasted to order, it ships within 48 hours of roasting [2].",
+      "got_found": true,
+      "ms": 1379,
+      "pass": true,
+      "cited": [
+        2
+      ]
+    },
+    {
+      "id": "d05",
+      "question": "What are the customer support opening hours?",
+      "expect": [
+        "9 am",
+        "5 pm"
+      ],
+      "found": true,
+      "answer": "Customer support is open Monday to Friday, 9 am to 5 pm India time [1].",
+      "got_found": true,
+      "ms": 1095,
+      "pass": true,
+      "cited": [
+        1
+      ]
+    },
+    {
+      "id": "d06",
+      "question": "Can I return an opened bag of beans?",
+      "expect": [
+        "defective"
+      ],
+      "found": true,
+      "answer": "Opened bags of beans cannot be returned unless they are defective, and any defect must be reported within 14 days of delivery with a photo [1].",
+      "got_found": true,
+      "ms": 1815,
+      "pass": true,
+      "cited": [
+        1
+      ]
+    },
+    {
+      "id": "d07",
+      "question": "Do you sell espresso machines?",
+      "expect": [],
+      "found": false,
+      "answer": "The provided documents do not cover whether espresso machines are sold.",
+      "got_found": false,
+      "ms": 1438,
+      "pass": true,
+      "cited": []
+    },
+    {
+      "id": "d08",
+      "question": "Who founded Ember Lane and in what year?",
+      "expect": [],
+      "found": false,
+      "answer": "The provided documents do not cover who founded Ember Lane or in what year it was founded.",
+      "got_found": false,
+      "ms": 1353,
+      "pass": true,
+      "cited": []
+    }
+  ]
+}

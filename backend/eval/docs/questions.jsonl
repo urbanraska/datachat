@@ -1,0 +1,8 @@
+{"id": "d01", "question": "How many days do I have to return unopened beans?", "expect": ["30"], "found": true}
+{"id": "d02", "question": "What is the smallest wholesale order a cafe can place?", "expect": ["10 bags"], "found": true}
+{"id": "d03", "question": "For how long can I pause my subscription?", "expect": ["3 months"], "found": true}
+{"id": "d04", "question": "How soon after roasting does my order ship?", "expect": ["48 hours"], "found": true}
+{"id": "d05", "question": "What are the customer support opening hours?", "expect": ["9 am", "5 pm"], "found": true}
+{"id": "d06", "question": "Can I return an opened bag of beans?", "expect": ["defective"], "found": true}
+{"id": "d07", "question": "Do you sell espresso machines?", "expect": [], "found": false}
+{"id": "d08", "question": "Who founded Ember Lane and in what year?", "expect": [], "found": false}

@@ -204,3 +204,27 @@ th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .behind summary { cursor: pointer; }
 .behind-body { text-align: left; display: grid; gap: 8px; margin-top: 8px; padding: 12px; border: 1px dashed var(--line); border-radius: 8px; background: #F6F0E4; min-width: min(560px, 80vw); }
 .small-note { margin: 0; font-size: 13px; }
+
+/* ---- Ask your documents (Phase 3b) ---- */
+.small { font-size: 13px; }
+.docs-grid { display: grid; grid-template-columns: minmax(250px, 320px) minmax(0, 1fr); gap: 22px; align-items: start; }
+.docs-files { display: grid; gap: 12px; position: sticky; top: 16px; }
+.dropzone { border: 2px dashed var(--line); border-radius: 10px; background: var(--panel); padding: 18px 16px; text-align: center; display: grid; gap: 8px; justify-items: center; }
+.dropzone p { margin: 0; }
+.dropzone.over { border-color: var(--ember); background: #F4EBDA; }
+.docs-busy { margin: 0; color: var(--roast); font-weight: 600; }
+.doc-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.doc-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; }
+.doc-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 190px; }
+.link-btn { background: none; border: 0; color: var(--bad); padding: 4px 6px; text-decoration: underline; }
+.docs-note { margin: 0; }
+.docs-chat { display: grid; gap: 14px; min-width: 0; }
+.docs-chat .composer { border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+.doc-turn { max-width: none; }
+.doc-answer { margin: 0; font-size: 16px; }
+.doc-answer.unfound { color: var(--muted); }
+.cite { display: inline-block; min-width: 16px; padding: 0 4px; margin: 0 1px; border-radius: 8px; background: var(--crema); color: #2A2118; font-size: 11px; font-weight: 700; text-align: center; line-height: 16px; }
+.doc-sources { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.doc-src-head { font-size: 13px; }
+.doc-sources blockquote { margin: 4px 0 0; padding: 6px 10px; border-left: 3px solid var(--crema); background: #fff; color: var(--muted); font-size: 13px; white-space: pre-wrap; }
+@media (max-width: 860px) { .docs-grid { grid-template-columns: 1fr; } .docs-files { position: static; } }

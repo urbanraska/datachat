@@ -1,4 +1,4 @@
-export type View = "overview" | "orders" | "products" | "customers" | "ask";
+export type View = "overview" | "orders" | "products" | "customers" | "ask" | "docs";
 
 const I = (d: string) => (
   <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -11,6 +11,7 @@ const ICONS: Record<View, React.ReactNode> = {
   products: I("M10 3c3.5 0 6 3 6 7s-2.5 7-6 7-6-3-6-7 2.5-7 6-7Zm-1.5 1.5c2 2 2 4 0 5.5s-2 3.5 0 5.5"),
   customers: I("M7.5 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM3 16c0-2.5 2-4.5 4.5-4.5S12 13.5 12 16M13.5 8.5a2 2 0 1 0 0-4M14 11.7c1.8.3 3 1.8 3 3.8"),
   ask: I("M4 5h12v8H9l-3 3v-3H4V5Zm3 3h6M7 10.5h4"),
+  docs: I("M6 3h6l3 3v11H6V3Zm6 0v3h3M8.5 10h4M8.5 13h4"),
 };
 
 const ITEMS: { id: View; label: string; hint?: string }[] = [
@@ -19,6 +20,7 @@ const ITEMS: { id: View; label: string; hint?: string }[] = [
   { id: "products", label: "Products" },
   { id: "customers", label: "Customers" },
   { id: "ask", label: "Ask your data" },
+  { id: "docs", label: "Ask your documents" },
 ];
 
 export default function Sidebar({ view, onView, demo, dbLabel, onUpload, onReset }: {
@@ -38,14 +40,14 @@ export default function Sidebar({ view, onView, demo, dbLabel, onUpload, onReset
       </div>
       <nav aria-label="Admin sections">
         {ITEMS.map((it) => {
-          const disabled = !demo && it.id !== "ask";
+          const disabled = !demo && it.id !== "ask" && it.id !== "docs";
           return (
             <button key={it.id} className={`nav ${view === it.id ? "active" : ""}`} disabled={disabled}
               title={disabled ? "These pages are built for the demo shop's data" : undefined}
               aria-current={view === it.id ? "page" : undefined} onClick={() => onView(it.id)}>
               {ICONS[it.id]}
               <span>{it.label}</span>
-              {it.id === "ask" && <em className="nav-new">new</em>}
+              {it.id === "docs" && <em className="nav-new">new</em>}
             </button>
           );
         })}

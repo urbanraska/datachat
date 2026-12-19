@@ -22,20 +22,24 @@ The live demo still runs the SQLite shop. The Postgres version (read-only role, 
 ## What a budget alert does not do
 It emails the owner. It does not stop spending. Only the teardown script stops the cost.
 
-## Not tested here
-My workspace cannot reach Google Cloud or download Terraform. These pieces were read and parsed but never run:
+## Run live (17 to 19 December 2026)
+Run by the owner in Cloud Shell:
+- `00_budget_alert.sh`: the budget was created. The `--filter-projects` flag is accepted.
+- `01_create.sh`: `terraform plan` and `apply` created all 23 resources. Cloud SQL accepted PostgreSQL 16, the smallest shared-core size, in asia-south1. The instance took 8 minutes 38 seconds.
+- `02_init_database.sh`: the Auth Proxy download worked, Cloud SQL accepted every statement in `init_roles.sql`, and the seeder loaded all 13 tables.
+- The Deploy workflow: its last step reached the database through the Cloud SQL socket and listed `cafe_sales` with 16,381 rows.
 
-- `terraform validate`, `plan` and `apply`.
-- The `gcloud billing budgets create` flags (`--filter-projects` in particular).
-- The Cloud SQL Auth Proxy download link for the Linux build.
-- Whether Cloud SQL accepts the exact statements in `init_roles.sql` (it was tested on plain PostgreSQL 16, not on Cloud SQL).
-- Whether the smallest shared-core size is offered for PostgreSQL 16 in this region, and its PostgreSQL price.
+## Found on the first real run
+- Cloud Shell has a fake `terraform` command that prints install instructions and exits with success. A check that only asks "does it run" passes on it. The script now accepts only output that starts with `Terraform v` and installs version 1.9.8 into `~/bin` otherwise.
+- Terraform needs the Cloud Resource Manager API, which is off in a new project. The script now enables it and the Service Usage API first.
 
-The first real run is the lab, in the owner's Cloud Shell. Any error there is a finding, not a failure to hide.
+## Not yet confirmed
+- The monthly price of this instance size for PostgreSQL in this region. Check Billing, then Reports, after a day.
+- The three live questions in the browser (revenue, the private column, the delete request). The database connection itself is confirmed.
 
-## Tested here
+## Tested before the live run
 - `init_roles.sql` runs twice without error on PostgreSQL 16 and leaves three roles with no superuser, create-database or create-role rights.
-- The coffee seeder, the 41 Postgres tests and the read-only role's refusals pass against a database built only from that script, through a socket-style connection string like the one Cloud Run will use.
+- The coffee seeder, the 41 Postgres tests and the read-only role's refusals pass against a database built only from that script, through a socket-style connection string like the one Cloud Run uses.
 
 ## Consequences
 - The database bills for every hour it exists. The teardown script deletes it, its backups and its secrets, and the data with them.

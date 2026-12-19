@@ -1,4 +1,4 @@
-import type { Result, SchemaPayload, Stage } from "./types";
+import type { DocAnswer, DocInfo, DocsConfig, Result, SchemaPayload, Stage } from "./types";
 
 export const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -102,3 +102,30 @@ export async function chat(
     }
   }
 }
+
+// ---- Phase 3b: ask your documents ----
+export const docsConfig = () => fetch(`${API}/api/docs/config`).then((r) => json<DocsConfig>(r));
+
+export const docsList = (workspace: string) =>
+  fetch(`${API}/api/docs?workspace=${encodeURIComponent(workspace)}`).then((r) => json<{ workspace: string; documents: DocInfo[] }>(r));
+
+export const docsUpload = (file: File, workspace?: string) => {
+  const fd = new FormData();
+  fd.append("file", file);
+  const q = workspace ? `?workspace=${encodeURIComponent(workspace)}` : "";
+  return fetch(`${API}/api/docs/upload${q}`, { method: "POST", body: fd }).then((r) =>
+    json<{ workspace: string; document: DocInfo; documents: DocInfo[] }>(r),
+  );
+};
+
+export const docsDelete = (workspace: string, id: string) =>
+  fetch(`${API}/api/docs/${encodeURIComponent(id)}?workspace=${encodeURIComponent(workspace)}`, { method: "DELETE" }).then((r) =>
+    json<{ workspace: string; documents: DocInfo[] }>(r),
+  );
+
+export const docsAsk = (workspace: string, question: string) =>
+  fetch(`${API}/api/docs/ask`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ workspace, question }),
+  }).then((r) => json<DocAnswer>(r));

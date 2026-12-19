@@ -75,3 +75,15 @@ CONFORMAL_FILE = DATA_DIR / "conformal.json"
 REVIEWER = os.getenv("DATACHAT_REVIEWER", "off")                       # off | on
 REVIEWER_MODEL = os.getenv("DATACHAT_REVIEWER_MODEL", "")              # empty = same model as GEMINI_MODEL
 REVIEWER_TIMEOUT_S = float(os.getenv("DATACHAT_REVIEWER_TIMEOUT_S", "20"))
+
+# Phase 3b: document question answering. LangChain loaders and splitter, chunks stored in Postgres with pgvector.
+DOCS = os.getenv("DATACHAT_DOCS", "on")                                # on | off
+DOCSTORE = os.getenv("DATACHAT_DOCSTORE", "pg")                        # pg (pgvector, the real one) | memory (tests, no database)
+DOC_MAX_MB = float(os.getenv("DATACHAT_DOC_MAX_MB", "5"))              # per file
+DOC_MAX_FILES = int(os.getenv("DATACHAT_DOC_MAX_FILES", "5"))          # per workspace
+DOC_MAX_PAGES = int(os.getenv("DATACHAT_DOC_MAX_PAGES", "150"))        # per PDF
+DOC_MAX_CHUNKS = int(os.getenv("DATACHAT_DOC_MAX_CHUNKS", "400"))      # per workspace; also caps embedding cost
+DOC_CHUNK_SIZE = int(os.getenv("DATACHAT_DOC_CHUNK_SIZE", "900"))      # characters
+DOC_CHUNK_OVERLAP = int(os.getenv("DATACHAT_DOC_CHUNK_OVERLAP", "150"))
+DOC_TOP_K = int(os.getenv("DATACHAT_DOC_TOP_K", "5"))                  # excerpts sent to the model
+DOC_TTL_HOURS = float(os.getenv("DATACHAT_DOC_TTL_HOURS", "24"))       # uploads are deleted after this long

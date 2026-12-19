@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import json
+import re
+import secrets
 import shutil
 import sqlite3
+import tempfile
 import time
 from collections import defaultdict, deque
 from pathlib import Path
@@ -69,7 +72,7 @@ async def request_log(request: Request, call_next):
 
 @app.middleware("http")
 async def rate_limit(request: Request, call_next):
-    if request.url.path in ("/api/chat", "/api/query") and config.RATE_LIMIT_PER_MIN > 0:
+    if request.url.path in ("/api/chat", "/api/query", "/api/docs/upload", "/api/docs/ask") and config.RATE_LIMIT_PER_MIN > 0:
         ip = request.client.host if request.client else "?"
         now = time.monotonic()
         q = _hits[ip]
@@ -315,6 +318,151 @@ def feedback(req: FeedbackReq):
     return {"ok": True, "verified_count": store.count_verified(req.session)}
 
 
+# ---------------------------------------------------------------------------------------------
+# documents (Phase 3b): upload files, ask questions about them. See docs/adr/0004-document-qa.md
+# ---------------------------------------------------------------------------------------------
+from .doc_loaders import ALLOWED_EXTENSIONS, DocumentRejected  # noqa: E402
+from .docqa import DocService, get_answerer  # noqa: E402
+
+_docsvc: DocService | None = None
+_docs_ready = False
+_last_purge = 0.0                       # monotonic time of the last clean-up of old uploads
+_WORKSPACE_RE = re.compile(r"^[A-Za-z0-9_-]{16,40}$")
+
+
+def get_docs() -> DocService:
+    """The document service, built on first use. Raises 404 when the feature is switched off, 503 when the store is down."""
+    global _docsvc, _docs_ready, _last_purge
+    if config.DOCS != "on":
+        raise HTTPException(404, "Document questions are switched off on this server.")
+    if _docsvc is None:
+        from .docstore import get_docstore
+        from .vecsearch import get_embedder
+        emb = get_embedder()
+        _docsvc = DocService(get_docstore(emb.dim), emb, get_answerer(provider))
+    if not _docs_ready:
+        try:
+            _docsvc.store.ping()
+        except Exception as e:
+            obs.log("doc_store_unreachable", "ERROR", error_type=type(e).__name__)
+            raise HTTPException(503, "The document store is not reachable right now. Try again in a minute.") from None
+        _docs_ready = True
+    if time.monotonic() - _last_purge > 600:         # remove expired uploads at most every 10 minutes, whenever the feature is used
+        _last_purge = time.monotonic()
+        try:
+            _docsvc.store.purge_older_than(config.DOC_TTL_HOURS)
+        except Exception as e:                       # a failed clean-up must never block a question
+            obs.log("doc_purge_failed", "WARNING", error_type=type(e).__name__)
+    return _docsvc
+
+
+def _workspace(value: str | None, create: bool = False) -> str:
+    if not value:
+        if create:
+            return secrets.token_urlsafe(16)
+        raise HTTPException(400, "Missing workspace.")
+    if not _WORKSPACE_RE.match(value):
+        raise HTTPException(400, "Invalid workspace.")
+    return value
+
+
+def _doc_json(d) -> dict:
+    return {"id": d.id, "name": d.name, "pages": d.pages, "chunks": d.chunks, "uploaded_at": d.created_at}
+
+
+def _docs_failure(e: Exception):
+    """Turn an unexpected failure inside the document code into a short, safe message."""
+    obs.log("doc_request_failed", "ERROR", error_type=type(e).__name__)
+    text = str(e)
+    if isinstance(e, RuntimeError) and "quota" in text.lower():
+        return HTTPException(503, text)
+    if any(k in text for k in ("429", "503", "RESOURCE_EXHAUSTED", "UNAVAILABLE")):
+        return HTTPException(503, "The AI service is busy. Please try again in a minute.")
+    return HTTPException(503, "Something went wrong while reading the documents. Please try again.")
+
+
+@app.get("/api/docs/config")
+def docs_config():
+    on = config.DOCS == "on"
+    return {"enabled": on, "accept": ",".join(ALLOWED_EXTENSIONS), "max_mb": config.DOC_MAX_MB, "max_files": config.DOC_MAX_FILES,
+            "ttl_hours": config.DOC_TTL_HOURS, "ai_answers": getattr(provider, "name", "") == "gemini",
+            "sends_text_to_google": getattr(provider, "name", "") == "gemini" or config.EMBEDDER.lower() == "gemini"}
+
+
+@app.post("/api/docs/upload")
+def docs_upload(file: UploadFile = File(...), workspace: str | None = Query(None)):
+    svc = get_docs()
+    ws = _workspace(workspace, create=True)
+    name = re.sub(r"[\x00-\x1f\x7f]", "", Path(file.filename or "upload").name).strip()[:80] or "upload"
+    ext = Path(name).suffix.lower()
+    if ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(400, f"Files of type {ext or 'without an extension'} are not supported. Use PDF, Word (.docx), .txt or .md.")
+    config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    limit = int(config.DOC_MAX_MB * 1024 * 1024)
+    size = 0
+    fd, tmp_name = tempfile.mkstemp(dir=config.UPLOAD_DIR, suffix=ext, prefix="doc_")
+    tmp = Path(tmp_name)
+    try:
+        with open(fd, "wb") as f:
+            while chunk := file.file.read(1024 * 1024):
+                size += len(chunk)
+                if size > limit:
+                    raise HTTPException(413, f"File larger than {config.DOC_MAX_MB:g} MB.")
+                f.write(chunk)
+        info = svc.ingest(ws, tmp, name)
+        return {"workspace": ws, "document": _doc_json(info), "documents": [_doc_json(d) for d in svc.store.list(ws)]}
+    except DocumentRejected as e:
+        raise HTTPException(400, str(e)) from None
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise _docs_failure(e) from None
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+@app.get("/api/docs")
+def docs_list(workspace: str = Query(...)):
+    svc = get_docs()
+    ws = _workspace(workspace)
+    try:
+        return {"workspace": ws, "documents": [_doc_json(d) for d in svc.store.list(ws)]}
+    except Exception as e:
+        raise _docs_failure(e) from None
+
+
+@app.delete("/api/docs/{doc_id}")
+def docs_delete(doc_id: str, workspace: str = Query(...)):
+    svc = get_docs()
+    ws = _workspace(workspace)
+    try:
+        if not svc.store.delete(ws, doc_id):
+            raise HTTPException(404, "No such document.")
+        return {"workspace": ws, "documents": [_doc_json(d) for d in svc.store.list(ws)]}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise _docs_failure(e) from None
+
+
+class DocAskReq(BaseModel):
+    workspace: str
+    question: str = Field(min_length=2, max_length=500)
+
+
+@app.post("/api/docs/ask")
+def docs_ask(req: DocAskReq):
+    svc = get_docs()
+    ws = _workspace(req.workspace)
+    try:
+        a = svc.ask(ws, req.question)
+    except Exception as e:
+        raise _docs_failure(e) from None
+    return {"answer": a.answer, "found": a.found, "mode": a.mode, "ms": a.ms,
+            "sources": [{"n": s.n, "file": s.file, "page": s.page, "similarity": s.similarity, "text": s.text, "cited": s.cited}
+                        for s in a.sources]}
+
+
 @app.get("/api/stats")
 def stats(session: str | None = None):
     return store.stats(session)
@@ -322,4 +470,4 @@ def stats(session: str | None = None):
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "provider": provider.name, "model": getattr(provider, "model", None)}
+    return {"ok": True, "provider": provider.name, "model": getattr(provider, "model", None), "docs": config.DOCS}

@@ -32,7 +32,9 @@ A budget alert only sends email. It does not stop spending.
 ```bash
 bash infra/cloud/01_create.sh
 ```
-It checks that the budget exists, makes a private bucket for Terraform's notes, shows you a plan, and waits. Read the plan. Type `yes` to create. It takes several minutes.
+It checks that the budget exists, installs Terraform if needed, switches on two free helper APIs, makes a private bucket for Terraform's notes, shows you a plan, and waits. Read the plan. You should see 23 resources to add and 0 to destroy. Type `yes` to create. It took about 9 minutes.
+
+Cloud Shell has a fake `terraform` command that only prints install instructions. The script detects this and installs the real one into `~/bin`. You should see `Terraform ready: Terraform v1.9.8`.
 
 At the end it prints a line `SQL_CONNECTION = ...`. In GitHub, go to Settings, then Secrets and variables, then Actions, then Variables, and add a variable with that name and value.
 
@@ -63,10 +65,9 @@ Type `delete` when asked. It removes the database, its backups and its secrets. 
 
 | Part | State |
 |---|---|
-| Role script on PostgreSQL 16 | Tested here, twice, on plain PostgreSQL |
-| Seeder and 41 Postgres tests on a database built from that script | Passed here |
-| Terraform files | Parsed for syntax only. `plan` and `apply` never run |
-| Budget command, proxy download link, Cloud SQL accepting the SQL | Never run. Your first run is the test |
-| Live site on Cloud SQL | Not yet. Step 4 is the first look |
-
-If any step fails, copy the exact message. A failure here is information I need.
+| Role script, seeder, 41 Postgres tests | Passed here on PostgreSQL 16, and the role script and seeder ran on Cloud SQL |
+| Terraform `plan` and `apply` | Run live: 23 resources created |
+| Budget command, proxy download, Cloud SQL accepting the SQL | Run live, all worked |
+| Live API reaching the database | Confirmed by the last Deploy step (16,381 rows in `cafe_sales`) |
+| The three browser questions (Step 4) | Run these yourself and check the answers |
+| Monthly price | Check Billing after a day |

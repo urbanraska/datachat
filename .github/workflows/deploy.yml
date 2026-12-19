@@ -49,6 +49,9 @@ jobs:
           docker build -t "$IMAGE" backend
           docker push "$IMAGE"
 
+      # Phase 3b: DATACHAT_EMBEDDER=gemini turns document text into meaning-based vectors (768 numbers each) with the
+      # Gemini embedding model. The document feature itself needs the Cloud SQL database below; without it the Documents
+      # page says the store is not reachable.
       # Phase 3: if the repository variable SQL_CONNECTION is set (see infra/cloud/01_create.sh), the API is also given
       # the Cloud SQL socket and the two connection-string secrets. If it is not set, this deploys exactly as before.
       - name: Deploy API
@@ -69,7 +72,7 @@ jobs:
             --max-instances 1 \
             --memory 512Mi \
             --set-secrets "$SECRETS" \
-            --set-env-vars "GEMINI_MODEL=gemini-3.5-flash-lite,DATACHAT_PROVIDER=auto,DATACHAT_CORS=${WEB_URL}" \
+            --set-env-vars "GEMINI_MODEL=gemini-3.5-flash-lite,DATACHAT_PROVIDER=auto,DATACHAT_CORS=${WEB_URL},DATACHAT_EMBEDDER=gemini,DATACHAT_EMBED_DIM=768" \
             "${EXTRA[@]}"
 
       # ---- frontend (Next.js) ------------------------------------------------

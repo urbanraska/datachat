@@ -193,3 +193,7 @@ Dialect-aware pipeline (`sqlite` | `postgres`); `app/pg.py` adapter with a read-
 
 `infra/terraform/` (Cloud SQL for PostgreSQL 16, generated passwords in Secret Manager, connection-string secrets, IAM) and `infra/cloud/` (00 budget alert, 01 create, 02 init database, 99 teardown). Roles are made by `infra/cloud/init_roles.sql`, not by Terraform. `deploy.yml` adds the Cloud SQL socket and secrets only when the repository variable `SQL_CONNECTION` is set. Not run against Google Cloud when written. See `docs/adr/0003-cloud-sql-terraform.md` and `docs/LAB-PHASE3.md`.
 
+## 11. Phase 3b addendum: ask your documents
+
+`app/doc_loaders.py` (LangChain `BaseLoader` loaders for PDF, Word, text; `RecursiveCharacterTextSplitter`), `app/docstore.py` (memory and pgvector stores, workspace-scoped, exact search), `app/docqa.py` (retrieve, fenced prompt, structured answer with citations, offline extractive fallback). Endpoints: `GET /api/docs/config`, `POST /api/docs/upload`, `GET /api/docs`, `DELETE /api/docs/{id}`, `POST /api/docs/ask`. Page: `components/DocsPage.tsx`. Tests: 43 new (38 offline, 5 need local Postgres), in `tests/test_doc_*.py`. Check: `eval/doc_questions.py` with 8 sample questions (2 not in the file). Real Gemini embeddings and answers were not run when this was written. See `docs/adr/0004-document-qa.md` and `docs/LAB-PHASE3B.md`.
+

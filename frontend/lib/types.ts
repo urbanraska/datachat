@@ -70,3 +70,9 @@ export type Message = {
   edited?: boolean;
   error?: string;
 };
+
+// ---- Phase 3b: ask your documents ----
+export interface DocInfo { id: string; name: string; pages: number; chunks: number; uploaded_at: number }
+export interface DocsConfig { enabled: boolean; accept: string; max_mb: number; max_files: number; ttl_hours: number; ai_answers: boolean; sends_text_to_google: boolean }
+export interface DocSource { n: number; file: string; page: number | null; similarity: number; text: string; cited: boolean }
+export interface DocAnswer { answer: string; found: boolean; mode: string; ms: number; sources: DocSource[] }
