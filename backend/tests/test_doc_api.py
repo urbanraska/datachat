@@ -119,7 +119,7 @@ def test_expired_uploads_are_cleaned_up_when_the_feature_is_used(client, monkeyp
     calls = []
     real = main._docsvc.store.purge_older_than
     monkeypatch.setattr(main._docsvc.store, "purge_older_than", lambda h: (calls.append(h), real(h))[1])
-    monkeypatch.setattr(main, "_last_purge", 0.0)
+    monkeypatch.setattr(main, "_last_purge", float("-inf"))
     client.get("/api/docs/config")                       # config does not touch the store
     client.get("/api/docs?workspace=" + "w" * 16)
     client.get("/api/docs?workspace=" + "w" * 16)        # second call within ten minutes: no second clean-up

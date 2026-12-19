@@ -326,7 +326,7 @@ from .docqa import DocService, get_answerer  # noqa: E402
 
 _docsvc: DocService | None = None
 _docs_ready = False
-_last_purge = 0.0                       # monotonic time of the last clean-up of old uploads
+_last_purge = float("-inf")             # monotonic time of the last clean-up; -inf = never
 _WORKSPACE_RE = re.compile(r"^[A-Za-z0-9_-]{16,40}$")
 
 
